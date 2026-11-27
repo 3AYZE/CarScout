@@ -137,3 +137,61 @@ def test_shipped_catalog_is_readable_when_present():
         assert rows, p.name
         total+=len(rows)
     assert len(paths)>=16 and total>=700
+
+
+def test_bundled_wrong_drivetrain_and_hybrid():
+    from app.bundled_prices import lookup
+    assert 'original_msrp' not in lookup(car(year=2025,make='Toyota',model='Corolla',trim='LE',drivetrain='AWD'))
+    assert 'original_msrp' not in lookup(car(year=2025,make='Toyota',model='Corolla',trim='LE',engine='Hybrid'))
+    assert lookup(car(year=2025,make='Toyota',model='Corolla',trim='LE'))['original_msrp']==22325
+
+def test_bundled_crv_hybrid_alias():
+    from app.bundled_prices import lookup
+    v=car(year=2024,model='CR-V',trim='Sport',drivetrain='AWD')
+    assert lookup(v)['original_msrp']==35200
+
+def test_configuration_cache_isolates_fuel():
+    from app.research_catalog import catalog_key, trim_key, market_key
+    gas=car(engine='Gasoline')
+    hybrid=car(engine='Hybrid')
+    assert catalog_key(gas)!=catalog_key(hybrid)
+    assert trim_key(gas)!=trim_key(hybrid)
+    assert market_key(gas)!=market_key(hybrid)
+
+def test_latest_compatible_year_and_future_exclusion(catalog):
+    bc.replace_source('test',[row(year=YEAR,price=25000),row(year=YEAR+1,drive='AWD',price=27000),row(year=YEAR+2,price=28000)])
+    result=bc.lookup(car())
+    assert result['latest_model_year']==YEAR
+    assert result['latest_new_price']==25000
+
+def test_malformed_brand_and_url():
+    data={'brand':'Honda','models':[{'model':'Civic','model_year':YEAR,'trims':1}]}
+    assert bc.parse_brand(json.dumps(data))==[]
+    assert bc.record(YEAR,'Honda','Civic','LX','FWD',25000,'test','https://[bad') is None
+    assert row(trim='Sport Hybrid',fuel='ice') is None
+
+def test_invalid_replacement_preserves_previous(catalog):
+    bc.replace_source('test',[row()])
+    with pytest.raises(ValueError): bc.replace_source('test',[[YEAR,'Honda']])
+    assert bc.lookup(car())['original_msrp']==24695
+
+def test_corrupt_local_group_does_not_break_catalog(catalog):
+    bc.replace_source('test',[row()])
+    p=bc._path()
+    data=json.loads(p.read_text())
+    data['bad']={'rows':None}
+    data['bad2']={'rows':[[YEAR,'Honda','Civic','LX','FWD',25000,'test','https://[bad','ice']]}
+    p.write_text(json.dumps(data))
+    bc._INDEX=None
+    assert bc.lookup(car())['original_msrp']==24695
+    assert bc.stats()=={'test':1}
+
+def test_discontinued_cached_price_not_presented(catalog):
+    from app.research_catalog import VehicleCatalog, catalog_key
+    store.init()
+    v=car(year=2022,make='Dodge',model='Challenger',trim='SXT')
+    store.set_vehicle_reference(catalog_key(v),{'original_msrp':30000,'latest_new_price':35000,'latest_model_year':YEAR,'latest_model_match':'close'})
+    result=VehicleCatalog().get(v)
+    assert result['original_msrp']==30000
+    assert result['latest_model_match']=='discontinued'
+    assert not result.get('latest_new_price')

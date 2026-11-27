@@ -18,3 +18,7 @@ python -m pytest -q
 ```
 
 Offline tests exercise parsing, catalog lookup, drivetrain and hybrid matching, scoring, safety, and persistence. Live marketplace availability and complete historical MSRP coverage are not guaranteed. Never commit user databases, logs, or personal settings.
+
+## Pricing integrity (v0.25)
+
+Catalog references reject incompatible known drivetrains and fuel types. Unknown configuration details may reduce confidence, and a newer incompatible record does not hide a usable recent-model reference. Explicit fuel configurations have separate cache keys; older generic references are not silently reused for an identified hybrid or EV. Invalid local import rows are ignored, and an empty/invalid replacement does not overwrite the last valid source. These changes improve matching integrity, not the number of historical source records. Live provider and Windows GUI validation remain separate tasks.

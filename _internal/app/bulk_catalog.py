@@ -48,7 +48,15 @@ def variant(text):
     k=key(text)
     if 'plugin' in k or 'phev' in k or '4xe' in k: return 'phev'
     if 'hybrid' in k or 'hev' in k: return 'hybrid'
-    if 'electric' in k or 'mach e' in str(text).lower() or 'etron' in k or re.search(r'\bev\b',str(text),re.I): return 'ev'
+    if 'electric' in k or 'mache' in k or 'etron' in k or re.search(r'\bev\b',str(text),re.I): return 'ev'
+    return ''
+
+def configuration_fuel(model, trim, engine=''):
+    named = variant(str(model or '')+' '+str(trim or '')+' '+str(engine or ''))
+    if named: return named
+    explicit = fuel_kind(engine)
+    if explicit: return explicit
+    if re.search(r'\b(?:gasoline|diesel|gas|petrol)\b', str(engine or ''), re.I): return 'ice'
     return ''
 
 def trim_drive(s):
@@ -61,11 +69,15 @@ def record(year, make, model, trim, drivetrain, amount, source, url, fuel=''):
     if not 1980 <= y <= date.today().year+2 or not price(amount) or not make or not model: return None
     make,model,trim=normalize_model_trim(str(make),str(model),str(trim or ''))
     if not key(make) or not key(model) or key(model)=='unknown': return None
-    parsed=urlparse(str(url))
-    if parsed.scheme not in ('https','http') or not parsed.hostname: return None
+    try:
+        parsed=urlparse(str(url))
+        if parsed.scheme not in ('https','http') or not parsed.hostname: return None
+    except ValueError: return None
     d=drive(drivetrain); td=trim_drive(trim)
     if d and td and d!=td: return None
-    return [y,make,model,trim,d or td,price(amount),source,str(url),fuel_kind(fuel) or variant(model+' '+trim)]
+    named=variant(model+' '+trim); explicit=fuel_kind(fuel)
+    if named and explicit and named!=explicit: return None
+    return [y,make,model,trim,d or td,price(amount),str(source),str(url),explicit or named]
 
 def parse_csv(data):
     reader=csv.DictReader(io.StringIO(data.decode('utf-8-sig')))
@@ -86,7 +98,9 @@ def parse_brand(data):
     out=[]
     for m in obj['models']:
         if not isinstance(m,dict): continue
-        for t in m.get('trims') or []:
+        trims=m.get('trims')
+        if not isinstance(trims,list): continue
+        for t in trims:
             if not isinstance(t,dict): continue
             sources=t.get('sources')
             if not isinstance(sources,dict): continue
@@ -106,7 +120,15 @@ def _load():
     try:
         if p.stat().st_size>MAX_BYTES: raise ValueError('Catalog file too large')
         obj=json.loads(p.read_text(encoding='utf-8'))
-        return obj if isinstance(obj,dict) else {}
+        if not isinstance(obj,dict): return {}
+        groups={}
+        for name, group in obj.items():
+            if not isinstance(group,dict) or not isinstance(group.get('rows'),list): continue
+            rows=_validated_rows(group['rows'])
+            if rows:
+                updated=group.get('updated',0)
+                groups[name]={'updated':updated if isinstance(updated,(int,float)) else 0,'rows':rows}
+        return groups
     except (OSError,ValueError): return {}
 
 def _seed():
@@ -142,9 +164,19 @@ def index():
             _INDEX=_build(_combined(_load())); _PATH=_path()
         return _INDEX
 
+def _validated_rows(rows):
+    valid=[]
+    for r in rows:
+        if not isinstance(r,(list,tuple)) or len(r) not in (8,9): continue
+        try: checked=record(*r[:8], fuel=r[8] if len(r)==9 else '')
+        except (TypeError,ValueError,AttributeError): continue
+        if checked: valid.append(checked)
+    return valid
+
 def replace_source(name, rows):
     global _INDEX,_PATH
-    if not rows: raise ValueError('Empty pricing source; previous data retained')
+    rows=_validated_rows(rows)
+    if not rows: raise ValueError('Empty or invalid pricing source; previous data retained')
     with _WRITE_LOCK:
         groups=_load(); groups[name]={'updated':time.time(),'rows':list({tuple(r):r for r in rows}.values())}
         p=_path(); p.parent.mkdir(parents=True,exist_ok=True); tmp=p.with_suffix('.tmp')
@@ -166,8 +198,7 @@ def _choose(rows, trim, drivetrain, model='', engine=''):
     def trimkey(s):
         return key(re.sub(r'\s+(?:AWD|FWD|RWD|4WD|4x4|quattro|SH-AWD)$','',str(s),flags=re.I))
     t=trimkey(trim)
-    wanted=variant(model+' '+trim+' '+engine)
-    if not wanted and re.search(r'\b(?:gasoline|diesel|gas)\b',engine,re.I): wanted='ice'
+    wanted=configuration_fuel(model,trim,engine)
     def fuel(r): return (r[8] if len(r)>8 else '') or variant(r[2]+' '+r[3])
     def body(text):
         words=key(text)
@@ -182,7 +213,9 @@ def _choose(rows, trim, drivetrain, model='', engine=''):
             # Unknown drivetrain or powertrain may support display, not a close comparison.
             if d and not r[4]: return r,'model_base'
             if wanted and not fuel(r): return r,'model_base'
+            if wanted_body and not body(r[2]+' '+r[3]): return r,'model_base'
             if len({fuel(r) for r in matches if fuel(r)})>1: return r,'model_base'
+            if not wanted and fuel(r) in ('hybrid','phev','ev'): return r,'model_base'
             return r,'close'
         return None,'unknown'
     if compatible:
@@ -201,11 +234,12 @@ def lookup(v):
     if r:
         out.update(original_msrp=r[5],original_msrp_source=r[6],original_msrp_source_url=r[7],original_msrp_confidence=conf)
     if not is_known_discontinued(m,n,date.today().year)[0]:
-        years=[y for y in rows if y>=max(v.year,date.today().year-1)]
-        if years:
-            y=max(years); r,conf=_choose(rows[y],t,v.drivetrain,n,v.engine)
+        years=sorted((y for y in rows if max(v.year,date.today().year-1)<=y<=date.today().year+1),reverse=True)
+        for y in years:
+            r,conf=_choose(rows[y],t,v.drivetrain,n,v.engine)
             if r:
                 out.update(latest_new_price=r[5],latest_model_year=y,latest_model_trim=f'{r[2]} {r[3]}'.strip(),latest_new_price_source=r[6],latest_new_price_source_url=r[7],latest_new_price_confidence=conf,latest_model_match='close' if conf=='close' else 'approximate')
+                break
     if out: out.update(catalog_match='bulk_import',status='bundled')
     return out
 
@@ -227,7 +261,7 @@ def merge(primary, extra):
 
 def download(url, cancel=lambda:False):
     start=time.monotonic(); data=bytearray()
-    with requests.get(url,timeout=(5,10),stream=True,headers={'User-Agent':'CarScoutFree/0.23 (public catalog download)'}) as r:
+    with requests.get(url,timeout=(5,10),stream=True,headers={'User-Agent':'CarScoutFree/0.25 (public catalog download)'}) as r:
         r.raise_for_status()
         for chunk in r.iter_content(65536):
             if cancel() or time.monotonic()-start>45: raise TimeoutError('Download cancelled or timed out')
@@ -244,7 +278,9 @@ def sync(progress, cancel=lambda:False, force=False):
         if not force and time.time()-old.get('updated',0)<7*86400: return
         try:
             progress(f'Downloading {name}…',False)
-            rows=parser(download(url,cancel)); n=replace_source(name,rows); successes+=1
+            rows=parser(download(url,cancel))
+            if cancel(): return
+            n=replace_source(name,rows); successes+=1
             progress(f'{name}: {n:,} usable MSRP rows',True)
         except Exception as e:
             errors.append(f'{name}: {str(e)[:180]}'); progress(errors[-1],False)

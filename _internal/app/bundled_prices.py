@@ -2,6 +2,7 @@
 Sources are manufacturer releases, checked 2026-11-26. Not live dealer offers.
 """
 from .vehicle_identity import normalize_model_trim, is_known_discontinued
+from . import bulk_catalog
 import re
 from datetime import date
 
@@ -39,27 +40,33 @@ BASE_ONLY = {
 INDEX={(y,norm(m),norm(n)):(url,rows) for y,m,n,url,rows in TABLES}
 def lookup(v):
     make,model,trim=normalize_model_trim(v.make,v.model,v.trim)
-    family=(norm(make),norm(model)); t=norm(trim); d=norm(v.drivetrain)
-    if 'hatchback' in t and family==('kia','k4'): return {}
-    if family==('honda','crv') and v.year==2024: t={'sport':'sporthybrid','sportl':'sportlhybrid','sporttouring':'sporttouringhybrid'}.get(t,t)
-    d={'2wd':'fwd','shawd':'awd','4wd':'4wd'}.get(d,d)
-    def pick(rows):
-        matches=[r for r in rows if norm(r[0])==t and (not d or norm(r[1])==d)]
-        if len(matches)==1: return matches[0], 'verified'
-        return min(rows,key=lambda r:r[2]),'model_base'
+    family=(norm(make),norm(model))
+    if 'hatchback' in norm(trim) and family==('kia','k4'): return {}
+    if family==('honda','crv') and v.year==2024:
+        trim={'sport':'Sport Hybrid','sportl':'Sport-L Hybrid','sporttouring':'Sport Touring Hybrid'}.get(norm(trim),trim)
+    def pick(rows,year,url):
+        candidates=[bulk_catalog.record(year,make,model,tr,dr,amount,make,url,bulk_catalog.variant(model+' '+tr) or 'ice') for tr,dr,amount in rows]
+        r,conf=bulk_catalog._choose([r for r in candidates if r],trim,v.drivetrain,model,v.engine)
+        if not r: return None,'unknown'
+        return (r[3],r[4].upper(),r[5]), 'verified' if conf=='close' else conf
+    wanted=bulk_catalog.configuration_fuel(model,trim,v.engine)
     out={}
     if (v.year,*family) in INDEX:
-        url,rows=INDEX[v.year,*family]; r,conf=pick(rows)
-        out.update(original_msrp=r[2],original_msrp_source=f'{make} published base MSRP ({v.year})',original_msrp_source_url=url,original_msrp_confidence=conf)
-    elif (v.year,*family) in BASE_ONLY:
-        price,url=BASE_ONLY[v.year,*family]; out.update(original_msrp=price,original_msrp_source="Published starting MSRP",original_msrp_source_url=url,original_msrp_confidence="model_base")
-    years=[y for y,m,n in INDEX if (m,n)==family and y>=max(v.year,date.today().year-1)]
-    base_years=[y for y,m,n in BASE_ONLY if (m,n)==family and y>=max(v.year,date.today().year-1)]
-    if years and (not base_years or max(years)>=max(base_years)):
-        y=max(years); url,rows=INDEX[y,*family]; r,conf=pick(rows)
-        out.update(latest_model_year=y,latest_model_trim=f'{model} {r[0]} {r[1]}',latest_new_price=r[2],latest_new_price_source=f'{make} published base MSRP ({y})',latest_new_price_source_url=url,latest_new_price_confidence=conf,latest_model_match='close' if conf=='verified' else 'approximate')
-    elif base_years:
-        y=max(y for y,m,n in BASE_ONLY if (m,n)==family and y>=max(v.year,date.today().year-1)); price,url=BASE_ONLY[y,*family]
-        out.update(latest_model_year=y,latest_model_trim=model,latest_new_price=price,latest_new_price_source="Published starting MSRP",latest_new_price_source_url=url,latest_new_price_confidence="model_base",latest_model_match="approximate")
+        url,rows=INDEX[v.year,*family]; r,conf=pick(rows,v.year,url)
+        if r: out.update(original_msrp=r[2],original_msrp_source=f'{make} published base MSRP ({v.year})',original_msrp_source_url=url,original_msrp_confidence=conf)
+    elif (v.year,*family) in BASE_ONLY and wanted in ('','ice'):
+        amount,url=BASE_ONLY[v.year,*family]; out.update(original_msrp=amount,original_msrp_source="Published starting MSRP",original_msrp_source_url=url,original_msrp_confidence="model_base")
+    if not is_known_discontinued(make,model,date.today().year)[0]:
+        years={y for y,m,n in INDEX if (m,n)==family and max(v.year,date.today().year-1)<=y<=date.today().year+1}
+        if wanted in ('','ice'):
+            years.update(y for y,m,n in BASE_ONLY if (m,n)==family and max(v.year,date.today().year-1)<=y<=date.today().year+1)
+        for y in sorted(years,reverse=True):
+            if (y,*family) in INDEX:
+                url,rows=INDEX[y,*family]; r,conf=pick(rows,y,url)
+                if not r: continue
+                out.update(latest_model_year=y,latest_model_trim=f'{model} {r[0]} {r[1]}',latest_new_price=r[2],latest_new_price_source=f'{make} published base MSRP ({y})',latest_new_price_source_url=url,latest_new_price_confidence=conf,latest_model_match='close' if conf=='verified' else 'approximate')
+            else:
+                amount,url=BASE_ONLY[y,*family]; out.update(latest_model_year=y,latest_model_trim=model,latest_new_price=amount,latest_new_price_source="Published starting MSRP",latest_new_price_source_url=url,latest_new_price_confidence="model_base",latest_model_match="approximate")
+            break
     if out: out.update(catalog_match='bundled_2026_11_v22',status='bundled',verified_date='2026-11-27')
     return out
