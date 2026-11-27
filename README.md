@@ -22,3 +22,9 @@ Offline tests exercise parsing, catalog lookup, drivetrain and hybrid matching, 
 ## Pricing integrity (v0.25)
 
 Catalog references reject incompatible known drivetrains and fuel types. Unknown configuration details may reduce confidence, and a newer incompatible record does not hide a usable recent-model reference. Explicit fuel configurations have separate cache keys; older generic references are not silently reused for an identified hybrid or EV. Invalid local import rows are ignored, and an empty/invalid replacement does not overwrite the last valid source. These changes improve matching integrity, not the number of historical source records. Live provider and Windows GUI validation remain separate tasks.
+
+## v0.26 — Historical pricing
+
+Added 49 historical manufacturer-published base MSRP configurations for the 2022–2024 Civic sedan/hatchback, 2022–2023 CR-V and 2022–2024 Sentra. Source release URLs accompany every table; prices represent published snapshots, not every midyear revision or actual sticker. Civic hatchback and sedan are identified separately. Local asking-price estimates deduplicate peers by VIN (or listing URL when VIN is missing) and separate recognized fuel types.
+
+Run `python tests/live_source_probe.py` for a one-page network diagnostic for each supported marketplace and the public Trimslate CSV. This is a diagnostic, not a guaranteed inventory or coverage test; unavailable or zero parsed results are not reported as a pass. The probe does not modify the local catalog or saved vehicles and does not use browser fallback.

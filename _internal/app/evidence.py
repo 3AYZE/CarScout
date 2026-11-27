@@ -5,6 +5,7 @@ import re
 from collections import defaultdict
 from .models import RepairIssue
 from .vehicle_identity import normalize_model_trim
+from .bulk_catalog import configuration_fuel
 
 def timestamp(s):
     try:
@@ -54,14 +55,20 @@ def market_estimates(vehicles):
     groups=defaultdict(list)
     def key(v):
         m,n,t=normalize_model_trim(v.make,v.model,v.trim)
-        return (v.year,m.casefold(),n.casefold(),t.casefold(),v.drivetrain.casefold(),v.search_location.casefold(),v.search_radius_miles,v.title_status)
+        return (v.year,m.casefold(),n.casefold(),t.casefold(),v.drivetrain.casefold(),v.search_location.casefold(),v.search_radius_miles,v.title_status,configuration_fuel(n,t,v.engine))
     for v in vehicles:
         # Unknown trim/title/drivetrain aren't assumed equivalent. Exclude known damage.
         if fresh(v) and v.trim and v.drivetrain and v.title_status=='clean' and v.accidents==0 and v.structural_damage is False and not v.repair_issues and not v.history_conflicts and v.search_location and v.distance_miles is not None and (v.search_radius_miles is None or v.distance_miles<=v.search_radius_miles):
             groups[key(v)].append(v)
     for v in vehicles:
         v.local_market_value=None; v.market_sample_count=0
-        peers=[x.price for x in groups.get(key(v),[]) if x.id!=v.id and (not v.vin or x.vin!=v.vin) and abs(x.mileage-v.mileage)<=max(5000,v.mileage*.20)]
+        unique={}
+        for x in groups.get(key(v),[]):
+            if x.id==v.id or (v.vin and x.vin and x.vin.upper()==v.vin.upper()) or abs(x.mileage-v.mileage)>max(5000,v.mileage*.20): continue
+            identity=('vin',x.vin.upper()) if x.vin else ('url',x.source_url.split('?')[0]) if x.source_url else ('id',x.id)
+            old=unique.get(identity)
+            if old is None or timestamp(x.last_checked)>timestamp(old.last_checked): unique[identity]=x
+        peers=[x.price for x in unique.values()]
         if len(peers)>=3:
             v.local_market_value=round(median(peers)); v.market_sample_count=len(peers)
 

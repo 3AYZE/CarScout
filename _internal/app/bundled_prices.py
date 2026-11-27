@@ -8,6 +8,18 @@ from datetime import date
 
 # Each table: year, make, model, source URL, (trim, drive, MSRP).
 TABLES = [
+# Historical manufacturer-published base MSRP snapshots; not individual window stickers.
+(2022,"Honda","Civic","https://hondanews.com/en-US/releases/release-f8bfb43dd94cc82c09a8314c0b022438-2022-honda-civic-sedan-pricing-and-epa-ratings",[("LX","FWD",21900),("Sport","FWD",23300),("EX","FWD",24900),("Touring","FWD",28500)]),
+(2023,"Honda","Civic","https://hondanews.com/en-US/releases/release-debfb64d3442ca2ee1dfe9d9410067d0-2023-honda-civic-sedan-pricing-and-epa-ratings",[("LX","FWD",23750),("Sport","FWD",25350),("EX","FWD",26750),("Touring","FWD",30350)]),
+(2024,"Honda","Civic","https://hondanews.com/en-US/releases/release-5003aaa39c009393f5d06d620f08fa05-2024-honda-civic-sedan-pricing-and-epa-ratings",[("LX","FWD",23950),("Sport","FWD",25550),("EX","FWD",26950),("Touring","FWD",30550)]),
+(2022,"Honda","Civic Hatchback","https://hondanews.com/en-US/honda-automobiles/releases/release-0d5860f808ceb9825e662cfd5a015bd2-2022-honda-civic-hatchback-pricing-and-epa-ratings-50322",[("LX","FWD",23550),("Sport","FWD",24750),("EX-L","FWD",27250),("Sport Touring","FWD",30050)]),
+(2023,"Honda","Civic Hatchback","https://hondanews.com/en-US/releases/release-debfb64d3442ca2ee1dfe9d941003433-2023-honda-civic-hatchback-pricing-and-epa-ratings",[("LX","FWD",24750),("Sport","FWD",26150),("EX-L","FWD",27900),("Sport Touring","FWD",31250)]),
+(2024,"Honda","Civic Hatchback","https://hondanews.com/en-US/releases/2024-honda-civic-hatchback-pricing-and-epa-ratings",[("LX","FWD",24950),("Sport","FWD",26350),("EX-L","FWD",28650),("Sport Touring","FWD",31450)]),
+(2022,"Honda","CR-V","https://hondanews.com/en-US/releases/release-f1f0e61e803f7a104b0113f1c7012a93-2022-honda-cr-v-pricing-and-epa-ratings",[("LX","FWD",25750),("LX","AWD",27250),("SE","FWD",26950),("SE","AWD",28450),("EX","FWD",28260),("EX","AWD",29760),("EX-L","FWD",30850),("EX-L","AWD",32350),("Touring","AWD",35550)]),
+(2023,"Honda","CR-V","https://hondanews.com/en-US/honda-automobiles/releases/all-new-2023-honda-cr-v-begins-to-arrive-this-month-as-americas-favorite-suv-raises-the-bar-again",[("EX","FWD",31110),("EX","AWD",32610),("Sport Hybrid","FWD",32450),("Sport Hybrid","AWD",33950),("EX-L","FWD",33760),("EX-L","AWD",35260),("Sport Touring Hybrid","AWD",38600)]),
+(2022,"Nissan","Sentra","https://usa.nissannews.com/en-US/releases/2022-nissan-sentra-adds-new-midnight-edition-package-pricing-starts-at-19510",[("S","FWD",19510),("SV","FWD",20570),("SR","FWD",22100)]),
+(2023,"Nissan","Sentra","https://usa.nissannews.com/en-US/releases/2023-nissan-sentra-pricing-starts-at-20050?origin=channel-2729",[("S","FWD",20050),("SV","FWD",21270),("SR","FWD",22940)]),
+(2024,"Nissan","Sentra","https://usa.nissannews.com/en-US/releases/refreshed-2024-nissan-sentra-pricing-starts-at-20630",[("S","FWD",20630),("SV","FWD",21560),("SR","FWD",23720)]),
 (2027,'Toyota','Corolla','https://www.toyota.com/vehicles/corolla/2027',[('LE','FWD',23325)]),
 (2025,'Toyota','Corolla Hatchback','https://prd.jsds.tms.aws.toyota.com/home/vehicles/corollahatchback/2025/index.page',[('SE','FWD',23780),('Nightshade','FWD',24780),('XSE','FWD',27080)]),
 (2026,'Toyota','Corolla Hatchback','https://prd.jsds.tms.aws.toyota.com/home/vehicles/corollahatchback/2026/index.page',[('SE','FWD',24580),('XSE','FWD',27575)]),
@@ -42,7 +54,7 @@ def lookup(v):
     make,model,trim=normalize_model_trim(v.make,v.model,v.trim)
     family=(norm(make),norm(model))
     if 'hatchback' in norm(trim) and family==('kia','k4'): return {}
-    if family==('honda','crv') and v.year==2024:
+    if family==('honda','crv') and v.year in (2023,2024):
         trim={'sport':'Sport Hybrid','sportl':'Sport-L Hybrid','sporttouring':'Sport Touring Hybrid'}.get(norm(trim),trim)
     def pick(rows,year,url):
         candidates=[bulk_catalog.record(year,make,model,tr,dr,amount,make,url,bulk_catalog.variant(model+' '+tr) or 'ice') for tr,dr,amount in rows]

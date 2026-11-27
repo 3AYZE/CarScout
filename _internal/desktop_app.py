@@ -27,7 +27,7 @@ from app.scoring import score, CURRENT_YEAR
 from app import store, bulk_catalog
 
 APP_NAME = "CarScout Free"
-APP_VERSION = "0.25 Pricing Integrity"
+APP_VERSION = "0.26 Historical Pricing"
 
 BG = "#F4F6F8"
 SURFACE = "#FFFFFF"

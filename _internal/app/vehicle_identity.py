@@ -13,7 +13,7 @@ MODEL_FAMILIES: dict[str, tuple[str, ...]] = {
         "Sienna", "Crown", "bZ4X", "GR86", "Supra", "Sequoia", "Venza", "Mirai",
     ),
     "Lexus": ("RX", "RZ", "NX", "UX", "ES", "IS", "LS", "GX", "LX", "LC", "RC"),
-    "Honda": ("CR-V", "HR-V", "Civic", "Accord", "Pilot", "Passport", "Ridgeline", "Prologue", "Odyssey"),
+    "Honda": ("CR-V", "HR-V", "Civic Hatchback", "Civic", "Accord", "Pilot", "Passport", "Ridgeline", "Prologue", "Odyssey"),
     "Acura": ("Integra", "TLX", "RDX", "MDX", "ZDX"),
     "BMW": ("2 Series", "3 Series", "4 Series", "5 Series", "7 Series", "8 Series", "X1", "X2", "X3", "X4", "X5", "X6", "X7", "XM", "Z4", "i4", "i5", "i7", "iX"),
     "Mercedes-Benz": ("A-Class", "C-Class", "E-Class", "S-Class", "CLA", "CLS", "GLA", "GLB", "GLC", "GLE", "GLS", "EQB", "EQE", "EQS", "AMG GT"),
@@ -125,6 +125,8 @@ def normalize_model_trim(make: str, model: str, trim: str = "") -> tuple[str, st
     """
     cmake = canonical_make(make)
     combined = " ".join(x for x in [model, trim] if (x or "").strip()).strip()
+    if cmake=="Honda":
+        combined=re.sub(r"^Civic\s+Sedan\b", "Civic", combined, flags=re.I)
     matched, remainder = _prefix_model(cmake, combined)
     if matched:
         return cmake, matched, remainder
@@ -167,6 +169,7 @@ def split_vehicle_title(title: str) -> tuple[int | None, str, str, str]:
 
     model, trim = _prefix_model(make, remainder)
     if model:
+        make,model,trim=normalize_model_trim(make,model,trim)
         return year, make, model, trim
 
     words = remainder.split()

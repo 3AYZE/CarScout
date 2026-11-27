@@ -195,3 +195,38 @@ def test_discontinued_cached_price_not_presented(catalog):
     assert result['original_msrp']==30000
     assert result['latest_model_match']=='discontinued'
     assert not result.get('latest_new_price')
+
+
+@pytest.mark.parametrize("model,trim,year,drive,expected",[
+    ("Civic Sedan","LX",2022,"FWD",21900),
+    ("Civic","LX",2023,"FWD",23750),
+    ("Civic","LX",2024,"FWD",23950),
+    ("Civic","Hatchback LX",2024,"FWD",24950),
+    ("Civic Hatchback","Sport Touring",2023,"FWD",31250),
+    ("CR-V","EX",2022,"AWD",29760),
+    ("CR-V","Sport",2023,"AWD",33950),
+    ("Sentra","SR",2024,"FWD",23720),
+])
+def test_historical_manufacturer_prices(model,trim,year,drive,expected):
+    from app.bundled_prices import lookup
+    v=car(year=year,make="Nissan" if model=="Sentra" else "Honda",model=model,trim=trim,drivetrain=drive)
+    result=lookup(v)
+    assert result["original_msrp"]==expected
+    assert result["original_msrp_confidence"]=="verified"
+    assert result["original_msrp_source_url"].startswith("https://")
+
+def test_civic_body_identity():
+    assert split_vehicle_title("2024 Honda Civic Hatchback LX")== (2024,"Honda","Civic Hatchback","LX")
+    assert split_vehicle_title("2024 Honda Civic Sedan LX")== (2024,"Honda","Civic","LX")
+
+def test_market_estimates_unique_vins_and_fuel():
+    from app.evidence import market_estimates
+    base=dict(search_location="Las Vegas, NV",search_radius_miles=50,engine="Gasoline")
+    target=car(**base)
+    peers=[car(**(base|dict(id="a",vin="TESTVIN0000000001",price=20000))),car(**(base|dict(id="b",vin="TESTVIN0000000001",price=20000))),car(**(base|dict(id="c",vin="TESTVIN0000000002",price=22000))),car(**(base|dict(id="d",vin="TESTVIN0000000003",engine="Hybrid",price=40000)))]
+    market_estimates([target]+peers)
+    assert target.local_market_value is None
+    peers.append(car(**(base|dict(id="e",vin="TESTVIN0000000004",price=24000))))
+    market_estimates([target]+peers)
+    assert target.local_market_value==22000
+    assert target.market_sample_count==3
