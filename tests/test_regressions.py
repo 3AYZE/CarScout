@@ -1,0 +1,139 @@
+import json
+import sys
+from datetime import date, datetime, timezone
+from pathlib import Path
+
+import pytest
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / '_internal'))
+from app import bulk_catalog as bc, store
+from app.models import VehicleListing, SearchFilters, RepairIssue
+from app.scoring import score
+from app.vehicle_identity import split_vehicle_title
+from app.evidence import merge, fresh
+from app.providers.live import _mileage_value, _price_value
+
+YEAR = date.today().year
+
+def car(**updates):
+    values=dict(id='test', year=YEAR, make='Honda',model='Civic',trim='LX',drivetrain='FWD', price=24200,mileage=23000, owners=1,accidents=0,title_status='clean',structural_damage=False, distance_miles=10,last_checked=datetime.now(timezone.utc).isoformat())
+    return VehicleListing(**(values|updates))
+
+def row(trim='LX', drive='FWD', price=24695, fuel='ice',year=YEAR):
+    return bc.record(year,'Honda','Civic',trim,drive,price,'test','https://www.honda.com/',fuel)
+
+@pytest.fixture
+def catalog(tmp_path,monkeypatch):
+    monkeypatch.setattr(store,'DB',tmp_path/'carscout.db')
+    monkeypatch.setattr(bc,'SEED_DIR',tmp_path/'seed')
+    monkeypatch.setattr(bc,'_SEED',None)
+    monkeypatch.setattr(bc,'_INDEX',None)
+    monkeypatch.setattr(bc,'_PATH',None)
+    return tmp_path
+
+def test_hyphenated_make():
+    assert split_vehicle_title('2024 Mercedes-Benz C-Class C 300') == (2024,'Mercedes-Benz','C-Class','C 300')
+
+def test_unhyphenated_make():
+    assert split_vehicle_title('2024 Mercedes Benz C-Class C 300') == (2024,'Mercedes-Benz','C-Class','C 300')
+
+def test_price_and_mileage():
+    assert _price_value('$500 monthly payment, vehicle price $24,999')==24999
+    assert _price_value('Stock #123456') is None
+    assert _mileage_value('15 mi away, 35,000 miles')==35000
+
+def test_conflicting_prices_are_not_guessed():
+    assert bc._choose([row(price=25000),row(price=26000)],'LX','FWD')==(None,'unknown')
+
+def test_drive_suffix_is_respected():
+    r=row(trim='LX AWD',drive='')
+    assert r[4]=='awd'
+    assert bc._choose([r],'LX','FWD')==(None,'unknown')
+    assert bc._choose([r],'LX','AWD')[1]=='close'
+
+def test_wrong_drive_metadata_rejected():
+    assert row(trim='LX AWD',drive='FWD') is None
+
+def test_hybrid_does_not_use_gas_reference():
+    assert bc._choose([row(trim='LX')],'Sport Hybrid','FWD','Civic','')==(None,'unknown')
+
+def test_known_hybrid_not_matched_to_explicit_ice():
+    assert bc._choose([row(trim='Sport',fuel='ice')],'Sport','FWD','Civic','Hybrid')==(None,'unknown')
+
+def test_csv_unconfirmed_and_missing_prices():
+    raw=b'year,make,model,trim,msrp,confirmed,drivetrain,powertrain\n2025,Honda,Civic,LX,25000,true,FWD,ice\n2025,Honda,Civic,Sport,28000,false,FWD,ice\n2025,Honda,Civic,EX,,true,FWD,ice\n'
+    rows=bc.parse_csv(raw)
+    assert len(rows)==1 and rows[0][5]==25000
+
+def test_real_upstream_shape():
+    # Exact representative fields from upstream Honda 2026 Civic data; no network.
+    raw={'brand':'Honda','models':[{'model':'Civic','model_year':2026,'trims':[{'trim':'LX','msrp_base':24695,'powertrain':{'type':'ice','drivetrain':'FWD'},'sources':{'msrp_base':'https://www.hondainfocenter.com/2026/Civic-Sedan/'}}]},{'model':'test','trims':None}]}
+    rows=bc.parse_brand(json.dumps(raw))
+    assert len(rows)==1 and rows[0][5:]==[24695,bc.REPO_CREDIT,'https://www.hondainfocenter.com/2026/Civic-Sedan/','ice']
+
+def test_persisted_import(catalog):
+    bc.replace_source('test',[row()]); first=bc.lookup(car())
+    bc._INDEX=None
+    assert bc.lookup(car())==first
+    assert first['latest_model_match']=='close'
+    assert bc.stats()['test']==1
+
+def test_empty_update_preserves_previous(catalog):
+    bc.replace_source('test',[row()])
+    with pytest.raises(ValueError): bc.replace_source('test',[])
+    assert bc.lookup(car())['original_msrp']==24695
+
+def test_seed_offline(catalog):
+    bc.SEED_DIR.mkdir()
+    (bc.SEED_DIR/'honda.json').write_text(json.dumps({'brand':'Honda','models':[{'model':'Civic','model_year':YEAR,'trims':[{'trim':'LX','msrp_base':24695,'powertrain':{'type':'ice','drivetrain':'FWD'},'sources':{'msrp_base':'https://www.honda.com/'}}]}]}))
+    assert bc.lookup(car())['original_msrp']==24695
+    assert bc.stats()['Car Catalog / honda']==1
+    bc.replace_source('Car Catalog / honda',[row(price=25000)])
+    assert bc.lookup(car())['original_msrp']==25000
+
+def test_approximate_price_cautions_without_verified_offer(catalog):
+    bc.replace_source('test',[row()]); v=car(**{k:val for k,val in bc.lookup(car()).items() if k in VehicleListing.model_fields})
+    b=score(v,SearchFilters())
+    assert 'USED_TOO_CLOSE_TO_NEW' in b.reason_codes
+    assert b.recommendation=='NEGOTIATE'
+    assert 'BUY_NEW_ALTERNATIVE_STRONG' not in b.reason_codes
+
+def test_approximate_price_cannot_make_buy_recommendation():
+    v=car(price=12000,local_market_value=24000,latest_model_year=YEAR,latest_model_match='close',latest_new_price=25000,latest_new_price_confidence='close',reliability=10,service_records=20)
+    b=score(v,SearchFilters())
+    assert b.recommendation not in {'BUY','STRONG BUY'}
+    assert 'USED_DISCOUNT_STRONG' not in b.reason_codes
+
+def test_discontinued_is_not_overwritten():
+    assert bc.merge({'latest_model_match':'discontinued'},{'latest_new_price':30000,'latest_model_year':YEAR,'latest_model_match':'close'})=={'latest_model_match':'discontinued'}
+
+def test_history_and_critical_safety_preserved():
+    v=merge(car(title_status='salvage'),car(title_status='clean'))
+    assert v.title_status=='salvage' and v.history_conflicts
+    v=car(repair_issues=[RepairIssue(name='Brake failure',safety_critical=True,urgency='Critical')])
+    assert score(v,SearchFilters()).recommendation=='AVOID'
+
+def test_saved_data_preserved(catalog):
+    store.init(); store.save_car(car().model_dump()); store.set_setting('test',42)
+    bc.replace_source('test',[row()]); store.init()
+    assert len(store.list_saved())==1 and store.get_setting('test')==42
+
+def test_stale_listing():
+    assert not fresh(car(last_checked='2020-01-01T00:00:00+00:00'))
+
+
+def test_body_variant_is_not_substituted():
+    assert bc._choose([row(trim='Sport Sedan')],'Sport Hatchback','FWD','Civic','')==(None,'unknown')
+
+def test_shipped_catalog_is_readable_when_present():
+    paths=sorted(bc.SEED_DIR.glob('*.json'))
+    if not paths:
+        pytest.skip('Bundled upstream snapshot is included in the GitHub source tree, not the local development fixture')
+    total=0
+    for p in paths:
+        obj=json.loads(p.read_text(encoding='utf-8'))
+        assert obj.get('upstream_blob_sha') and obj.get('upstream_path')
+        rows=bc.parse_brand(p.read_bytes())
+        assert rows, p.name
+        total+=len(rows)
+    assert len(paths)>=16 and total>=700

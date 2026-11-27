@@ -1,0 +1,65 @@
+"""Offline US base MSRP snapshots. Prices exclude destination/options/tax.
+Sources are manufacturer releases, checked 2026-11-26. Not live dealer offers.
+"""
+from .vehicle_identity import normalize_model_trim, is_known_discontinued
+import re
+from datetime import date
+
+# Each table: year, make, model, source URL, (trim, drive, MSRP).
+TABLES = [
+(2027,'Toyota','Corolla','https://www.toyota.com/vehicles/corolla/2027',[('LE','FWD',23325)]),
+(2025,'Toyota','Corolla Hatchback','https://prd.jsds.tms.aws.toyota.com/home/vehicles/corollahatchback/2025/index.page',[('SE','FWD',23780),('Nightshade','FWD',24780),('XSE','FWD',27080)]),
+(2026,'Toyota','Corolla Hatchback','https://prd.jsds.tms.aws.toyota.com/home/vehicles/corollahatchback/2026/index.page',[('SE','FWD',24580),('XSE','FWD',27575)]),
+(2027,'Toyota','Corolla Hatchback','https://www.toyota.com/vehicles/corollahatchback/2027',[('SE','FWD',24780),('XSE','FWD',27875)]),
+(2025,'Toyota','Corolla','https://prd.jsds.tms.aws.toyota.com/home/vehicles/corolla/2025/index.page',[('LE','FWD',22325),('SE','FWD',24765),('FX','FWD',26650),('XSE','FWD',28040)]),
+(2026,'Toyota','Corolla','https://www.toyota.com/corolla/2026/',[('LE','FWD',23125),('SE','FWD',25565),('XSE','FWD',28840)]),
+
+(2024,'Honda','CR-V','https://hondanews.com/en-US/releases/release-17db0ac392e05757a316a011940f6ced-2024-honda-cr-v-pricing-and-epa-ratings-nov2023-update', [('LX','FWD',29500),('LX','AWD',31000),('EX','FWD',32010),('EX','AWD',33510),('EX-L','FWD',34660),('EX-L','AWD',36160),('Sport Hybrid','FWD',33700),('Sport Hybrid','AWD',35200),('Sport-L Hybrid','FWD',36700),('Sport-L Hybrid','AWD',38200),('Sport Touring Hybrid','AWD',39850)]),
+(2027,'Honda','CR-V','https://hondanews.com/en-US/honda-automobiles/releases/2027-honda-cr-v-pricing-and-epa-ratings', [('LX','FWD',31520),('LX','AWD',33020),('EX','FWD',33550),('EX','AWD',35050),('EX-L','FWD',35800),('EX-L','AWD',37300),('Sport Hybrid','FWD',36030),('Sport Hybrid','AWD',37530),('Sport-L Hybrid','FWD',39125),('Sport-L Hybrid','AWD',40625),('Sport Touring Hybrid','AWD',42950),('TrailSport Hybrid','AWD',39200)]),
+(2025,'Nissan','Sentra','https://usa.nissannews.com/en-US/releases/2025-nissan-sentra-pricing-starts-at-21590',[('S','FWD',21590),('SV','FWD',22290),('SR','FWD',24590)]),
+(2026,'Nissan','Sentra','https://usa.nissannews.com/en-US/releases/all-new-2026-nissan-sentra-offers-incredible-value-with-pricing-from-22600',[('S','FWD',22600),('SV','FWD',23370),('SR','FWD',25000),('SL','FWD',27990)]),
+(2027,'Nissan','Sentra','https://usa.nissannews.com/en-US/releases/2027-nissan-sentra-priced-from-22990-adds-bold-new-midnight-edition-package',[('S','FWD',22990),('SV','FWD',23990),('SR','FWD',24990),('SL','FWD',27990)]),
+(2024,'Acura','RDX','https://acuranews.com/en-US/releases/release-a463299e9046a088b84018a75805c4ac-2024-acura-rdx-pricing-and-epa-ratings-2',[('Base','AWD',44050),('Technology Package','AWD',46700),('A-Spec','AWD',49700),('Advance Package','AWD',51850),('A-Spec Advance Package','AWD',53850)]),
+(2026,'Acura','RDX','https://www.acura.com/suvs/2026/rdx/pricing-and-specs',[('Base','AWD',45100),('Technology Package','AWD',47700),('A-Spec','AWD',50700),('Advance Package','AWD',52850),('A-Spec Advance Package','AWD',54850)]),
+(2026,'Kia','K4','https://www.prnewswire.com/news-releases/kia-announces-pricing-for-2026-k4-compact-sedan-302648429.html',[('LX','FWD',22190),('LXS','FWD',23290),('EX','FWD',24390),('GT-Line','FWD',25390),('GT-Line Turbo','FWD',28290)]),
+(2027,'Kia','K4','https://www.prnewswire.com/news-releases/kia-announces-pricing-for-2027-k4-sedan-and-k4-hatchback-302893820.html',[('LX','FWD',22390),('LXS','FWD',23590),('EX','FWD',24590),('GT-Line','FWD',25590),('GT-Line Turbo','FWD',28490)]),
+(2025,'Nissan','Rogue','https://usa.nissannews.com/en-US/releases/2025-nissan-rogue-pricing-starts-at-29230',[('S','FWD',29230),('SV','FWD',30970),('SL','FWD',36090),('Platinum','FWD',39520),('S','AWD',30630),('SV','AWD',32370),('Rock Creek','AWD',35420),('SL','AWD',37490),('Platinum','AWD',40920)]),
+(2027,'Nissan','Rogue','https://usa.nissannews.com/en-US/releases/2027-nissan-rogue-pricing',[('S','FWD',29690),('SV','FWD',30690),('Dark Armor','FWD',33540),('S','AWD',31090),('SV','AWD',32090),('Rock Creek','AWD',34590),('Dark Armor','AWD',34940),('Platinum','AWD',39790)]),
+(2024,'Mazda','CX-5','https://news.mazdausa.com/2023-08-01-2024-Mazda-CX-5-Pricing-and-Packaging',[('2.5 S Select','AWD',29300),('2.5 S Preferred','AWD',30650),('2.5 S Carbon Edition','AWD',31950),('2.5 S Premium','AWD',33900),('2.5 S Premium Plus','AWD',36500),('2.5 Carbon Turbo','AWD',37000),('2.5 Turbo Premium','AWD',37800),('2.5 Turbo Signature','AWD',40600)]),
+(2026,'Mazda','CX-5','https://news.mazdausa.com/2026-01-13-Mazda-Announces-Pricing-and-Packaging-for-All-New-2026-Mazda-CX-5',[('2.5 S','AWD',29990),('2.5 S Select','AWD',31990),('2.5 S Preferred','AWD',34250),('2.5 S Premium','AWD',36900),('2.5 S Premium Plus','AWD',38990)]),
+]
+def norm(s): return re.sub(r'[^a-z0-9]','',s.lower())
+# Historical model-starting references only; no exact trim claim for these rows.
+BASE_ONLY = {
+ 
+ (2024,'ford','mustang'):(30920,'https://www.kbb.com/car-news/2024-ford-mustang-gets-price-increase-before-it-even-goes-on-sale/'),
+ (2023,'audi','q5'):(44200,'https://www.iseecars.com/car/2023-audi-q5-price'),
+ (2027,'volkswagen','jetta'):(23995,'https://www.vw.com/en/models/jetta.html'),
+}
+INDEX={(y,norm(m),norm(n)):(url,rows) for y,m,n,url,rows in TABLES}
+def lookup(v):
+    make,model,trim=normalize_model_trim(v.make,v.model,v.trim)
+    family=(norm(make),norm(model)); t=norm(trim); d=norm(v.drivetrain)
+    if 'hatchback' in t and family==('kia','k4'): return {}
+    if family==('honda','crv') and v.year==2024: t={'sport':'sporthybrid','sportl':'sportlhybrid','sporttouring':'sporttouringhybrid'}.get(t,t)
+    d={'2wd':'fwd','shawd':'awd','4wd':'4wd'}.get(d,d)
+    def pick(rows):
+        matches=[r for r in rows if norm(r[0])==t and (not d or norm(r[1])==d)]
+        if len(matches)==1: return matches[0], 'verified'
+        return min(rows,key=lambda r:r[2]),'model_base'
+    out={}
+    if (v.year,*family) in INDEX:
+        url,rows=INDEX[v.year,*family]; r,conf=pick(rows)
+        out.update(original_msrp=r[2],original_msrp_source=f'{make} published base MSRP ({v.year})',original_msrp_source_url=url,original_msrp_confidence=conf)
+    elif (v.year,*family) in BASE_ONLY:
+        price,url=BASE_ONLY[v.year,*family]; out.update(original_msrp=price,original_msrp_source="Published starting MSRP",original_msrp_source_url=url,original_msrp_confidence="model_base")
+    years=[y for y,m,n in INDEX if (m,n)==family and y>=max(v.year,date.today().year-1)]
+    base_years=[y for y,m,n in BASE_ONLY if (m,n)==family and y>=max(v.year,date.today().year-1)]
+    if years and (not base_years or max(years)>=max(base_years)):
+        y=max(years); url,rows=INDEX[y,*family]; r,conf=pick(rows)
+        out.update(latest_model_year=y,latest_model_trim=f'{model} {r[0]} {r[1]}',latest_new_price=r[2],latest_new_price_source=f'{make} published base MSRP ({y})',latest_new_price_source_url=url,latest_new_price_confidence=conf,latest_model_match='close' if conf=='verified' else 'approximate')
+    elif base_years:
+        y=max(y for y,m,n in BASE_ONLY if (m,n)==family and y>=max(v.year,date.today().year-1)); price,url=BASE_ONLY[y,*family]
+        out.update(latest_model_year=y,latest_model_trim=model,latest_new_price=price,latest_new_price_source="Published starting MSRP",latest_new_price_source_url=url,latest_new_price_confidence="model_base",latest_model_match="approximate")
+    if out: out.update(catalog_match='bundled_2026_11_v22',status='bundled',verified_date='2026-11-27')
+    return out
