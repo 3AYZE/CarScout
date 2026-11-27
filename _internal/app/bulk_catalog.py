@@ -79,17 +79,27 @@ def record(year, make, model, trim, drivetrain, amount, source, url, fuel=''):
     if named and explicit and named!=explicit: return None
     return [y,make,model,trim,d or td,price(amount),str(source),str(url),explicit or named]
 
-def parse_csv(data):
+def csv_import_report(data):
+    """Explain missing MSRP coverage without treating missing values as zero prices."""
     reader=csv.DictReader(io.StringIO(data.decode('utf-8-sig')))
     needed={'year','make','model','trim','msrp'}
     if not needed.issubset(set(reader.fieldnames or [])): raise ValueError('Missing expected MSRP CSV columns')
     out=[]
+    counts={'total':0,'missing_msrp':0,'invalid_msrp':0,'unconfirmed_msrp':0,'invalid_configuration':0,'usable':0}
     for r in reader:
-        # Unconfirmed records must not become confident reference data.
-        if str(r.get('confirmed','')).strip().lower() in {'false','0','no','unconfirmed'}: continue
+        counts['total']+=1
+        if not str(r.get('msrp') or '').strip(): counts['missing_msrp']+=1; continue
+        if not price(r['msrp']): counts['invalid_msrp']+=1; continue
+        if str(r.get('confirmed','')).strip().lower() in {'false','0','no','unconfirmed'}: counts['unconfirmed_msrp']+=1; continue
         x=record(r['year'],r['make'],r['model'],r['trim'],r.get('drivetrain'),r['msrp'],CSV_CREDIT,'https://trimslate.com/data',r.get('powertrain') or r.get('fuel_type'))
-        if x: out.append(x)
-    if not out: raise ValueError('Dataset has no usable MSRP rows; old catalog retained')
+        if x: out.append(x); counts['usable']+=1
+        else: counts['invalid_configuration']+=1
+    return out,counts
+
+def parse_csv(data):
+    out,counts=csv_import_report(data)
+    if not out:
+        raise ValueError(f"Dataset has no usable MSRP rows ({counts['total']} total; {counts['missing_msrp']} missing MSRP; {counts['unconfirmed_msrp']} unconfirmed; {counts['invalid_msrp']} invalid MSRP; {counts['invalid_configuration']} invalid configurations); old catalog retained")
     return out
 
 def parse_brand(data):

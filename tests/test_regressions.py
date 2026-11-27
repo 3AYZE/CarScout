@@ -230,3 +230,10 @@ def test_market_estimates_unique_vins_and_fuel():
     market_estimates([target]+peers)
     assert target.local_market_value==22000
     assert target.market_sample_count==3
+
+
+def test_csv_import_report_counts_missing_and_rejected_rows():
+    raw=b'year,make,model,trim,msrp,confirmed,drivetrain,powertrain\n2025,Honda,Civic,LX,25000,true,FWD,ice\n2025,Honda,Civic,LX,,false,FWD,ice\n2025,Honda,Civic,LX,20000,false,FWD,ice\n2025,Honda,Civic,LX,no,true,FWD,ice\n2025,Honda,Civic,LX AWD,25000,true,FWD,ice\n'
+    rows,counts=bc.csv_import_report(raw)
+    assert len(rows)==1
+    assert counts==dict(total=5,missing_msrp=1,invalid_msrp=1,unconfirmed_msrp=1,invalid_configuration=1,usable=1)
