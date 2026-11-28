@@ -95,7 +95,8 @@ def test_approximate_price_cautions_without_verified_offer(catalog):
     bc.replace_source('test',[row()]); v=car(**{k:val for k,val in bc.lookup(car()).items() if k in VehicleListing.model_fields})
     b=score(v,SearchFilters())
     assert 'USED_TOO_CLOSE_TO_NEW' in b.reason_codes
-    assert b.recommendation=='NEGOTIATE'
+    assert b.recommendation=='POOR VALUE'
+    assert b.excluded
     assert 'BUY_NEW_ALTERNATIVE_STRONG' not in b.reason_codes
 
 def test_approximate_price_cannot_make_buy_recommendation():
@@ -237,3 +238,68 @@ def test_csv_import_report_counts_missing_and_rejected_rows():
     rows,counts=bc.csv_import_report(raw)
     assert len(rows)==1
     assert counts==dict(total=5,missing_msrp=1,invalid_msrp=1,unconfirmed_msrp=1,invalid_configuration=1,usable=1)
+
+
+def test_screenshot_corolla_excluded_even_with_unknown_history():
+    v=car(year=YEAR-1,make="Toyota",model="Corolla",trim="",price=23120,mileage=30767,
+          owners=None,accidents=None,title_status="unknown",structural_damage=None,
+          original_msrp=22325,original_msrp_confidence="model_base",
+          latest_new_price=23325,latest_new_price_confidence="model_base",
+          latest_model_year=YEAR+1,latest_model_match="approximate")
+    b=score(v,SearchFilters())
+    assert b.excluded and b.recommendation=="POOR VALUE"
+    assert "POOR_DEAL_FILTERED" in b.reason_codes
+    assert not score(v.model_copy(update={"price":16500}),SearchFilters()).excluded
+
+def test_known_premium_trim_not_excluded_by_base_msrp():
+    v=car(trim="Touring",price=26000,mileage=30000,original_msrp=22000,
+          original_msrp_confidence="model_base",latest_new_price=24000,
+          latest_new_price_confidence="model_base",latest_model_year=YEAR,latest_model_match="approximate")
+    assert not score(v,SearchFilters()).excluded
+
+def test_close_new_price_excludes_before_history_verification():
+    v=car(price=24000,mileage=30000,owners=None,accidents=None,title_status="unknown",
+          latest_new_price=25000,latest_new_price_confidence="close",
+          latest_model_year=YEAR,latest_model_match="close")
+    assert score(v,SearchFilters()).excluded
+
+def test_missing_stale_and_discontinued_prices_not_value_excluded():
+    assert not score(car(),SearchFilters()).excluded
+    v=car(price=25000,latest_new_price=24000,latest_new_price_confidence="verified",
+          latest_model_year=YEAR-2,latest_model_match="exact")
+    assert not score(v,SearchFilters()).excluded
+    v.latest_model_year=YEAR
+    v.latest_model_match="discontinued"
+    assert not score(v,SearchFilters()).excluded
+
+def test_market_exclusion_requires_three_comparable_peers():
+    v=car(price=25000,local_market_value=20000,market_sample_count=2)
+    assert not score(v,SearchFilters()).excluded
+    v.market_sample_count=3
+    assert score(v,SearchFilters()).excluded
+
+def test_missing_data_display_is_dash():
+    from desktop_app import CarScoutApp,money,number,state_text,listing_source_text
+    from types import SimpleNamespace
+    v=car()
+    stub=SimpleNamespace(_reference_conf_label=CarScoutApp._reference_conf_label)
+    for kind in ("original","latest","comparable","new_equivalent"):
+        for compact in (False,True):
+            assert CarScoutApp.price_reference_text(stub,v,kind,compact=compact)=="-"
+    assert money(None)==number(None)==state_text(None)==state_text("Unknown")==listing_source_text(v)=="-"
+    assert money(0)=="$0" and number(0)=="0" and state_text(False)=="No"
+    v.original_msrp=22000
+    v.original_msrp_confidence="model_base"
+    assert CarScoutApp.price_reference_text(stub,v,"original",compact=True)=="From $22,000"
+
+def test_find_excludes_poor_deal_but_keeps_candidate_for_research(catalog):
+    from desktop_app import CarScoutApp
+    from types import SimpleNamespace
+    app=SimpleNamespace(price_engine=SimpleNamespace(catalog=SimpleNamespace(get=lambda v:None)))
+    bad=car(id="bad",price=24000,mileage=30000,latest_new_price=25000,
+            latest_new_price_confidence="close",latest_model_year=YEAR,latest_model_match="close")
+    good=car(id="good",price=17000,mileage=30000)
+    candidates=[bad,good]
+    results=CarScoutApp._score_and_sort(app,candidates,SearchFilters())
+    assert [v.id for v,b in results]==["good"]
+    assert len(candidates)==2

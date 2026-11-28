@@ -57,16 +57,16 @@ DEFAULT_BRAND_PREFS = {make: "neutral" for make in MODEL_FAMILIES}
 
 
 def money(v: Optional[float | int]) -> str:
-    return "Unknown" if v is None else f"${int(v):,}"
+    return "-" if v is None else f"${int(v):,}"
 
 
 def number(v: Optional[float | int]) -> str:
-    return "Unknown" if v is None else f"{int(v):,}"
+    return "-" if v is None else f"{int(v):,}"
 
 
 def state_text(v) -> str:
-    if v is None:
-        return "Unknown"
+    if v is None or (isinstance(v, str) and v.strip().lower() in {"", "unknown", "not available", "not found"}):
+        return "-"
     if isinstance(v, bool):
         return "Yes" if v else "No"
     return str(v)
@@ -84,7 +84,7 @@ def listing_source_text(v: VehicleListing) -> str:
     if not names and v.source:
         names = [v.source]
     if not names:
-        return "Unknown"
+        return "-"
     return " + ".join(names[:3]) + (f" +{len(names)-3}" if len(names) > 3 else "")
 
 
@@ -391,7 +391,7 @@ class ResultsTable(ttk.Frame):
             self._latest_price_text(v),
             f"{number(v.mileage)} mi",
             f"{recommendation}  {b.purchase_score:.0f}",
-            v.dealer or "Unknown",
+            state_text(v.dealer),
             listing_source_text(v),
         )
         self.tree.insert("", "end", iid=iid, values=values, tags=(tag,))
@@ -408,7 +408,7 @@ class ResultsTable(ttk.Frame):
         self.tree.item(iid, values=(
             title, money(v.price), self._original_price_text(v), self._latest_price_text(v),
             f"{number(v.mileage)} mi", f"{recommendation}  {b.purchase_score:.0f}",
-            v.dealer or "Unknown", listing_source_text(v),
+            state_text(v.dealer), listing_source_text(v),
         ), tags=(tag,))
         if iid in self.tree.selection() and hasattr(self.app, "selection_panel"):
             self.app.selection_panel.set_vehicle(v, b)
@@ -574,7 +574,7 @@ class SelectionPanel(ttk.Frame):
         self.photo.load(v.image_url)
         owners = "? owners" if v.owners is None else f"{v.owners} owner" + ("" if v.owners == 1 else "s")
         accidents = "accidents ?" if v.accidents is None else ("No reported accidents" if v.accidents == 0 else f"{v.accidents} reported accident(s)")
-        title = "Title unknown" if v.title_status == "unknown" else f"{v.title_status.title()} title"
+        title = "Title unknown" if v.title_status == "unknown" else f"{state_text(v.title_status).title()} title"
         self.meta_var.set(f"{number(v.mileage)} mi  •  {title}  •  {owners}  •  {accidents}")
         self.used_var.set(money(v.price))
         self.original_var.set(self.app.price_reference_text(v, "original", compact=False))
@@ -607,7 +607,7 @@ class SelectionPanel(ttk.Frame):
             reason = "Open details for the full score explanation."
         self.reason_var.set(reason)
         service = "?" if v.service_records is None else str(v.service_records)
-        self.history_var.set(f"Owners: {state_text(v.owners)}\nAccidents: {state_text(v.accidents)}\nTitle: {v.title_status.title()}\nService records: {service}")
+        self.history_var.set(f"Owners: {state_text(v.owners)}\nAccidents: {state_text(v.accidents)}\nTitle: {state_text(v.title_status).title()}\nService records: {service}")
         self.sources_var.set(f"Sources: {listing_source_text(v)}")
         self.details_btn.configure(state="normal")
         saved_ids = {x.get("id") for x in store.list_saved()}
@@ -919,22 +919,8 @@ class CarScoutApp(tk.Tk):
                 label += f" · {conf_label}"
             return label
 
-        if kind in {"latest", "comparable", "new_equivalent"} and v.latest_model_match == "discontinued":
-            return "Discontinued"
-        if kind in {"latest", "new_equivalent"} and v.latest_model_match == "current_unpriced":
-            if compact:
-                return "Price missing"
-            return f"{v.latest_model_year or 'Current'} model found · MSRP not found"
-        if kind in {"latest", "new_equivalent"} and v.latest_model_match == "unverified":
-            return "Current model unverified" if not compact else "Unverified"
-        state = self.price_reference_state(v)
-        if state == "resolving":
-            return "Resolving…"
-        if kind == "comparable":
-            return "Not checked" if state == "idle" else "Not found" if state in {"unavailable", "partial"} else "Not available"
-        if state in {"unavailable", "partial"}:
-            return "Not found"
-        return "Catalog updating" if self._catalog_sync_running else "Not cataloged"
+        # Progress belongs in the source/status area, not repeated in each cell.
+        return "-"
 
     def ensure_price_reference(self, v: VehicleListing, priority: int = 10):
         # Offline lookup must apply the data, not just mark a complete catalog hit resolved.
@@ -1047,17 +1033,25 @@ class CarScoutApp(tk.Tk):
         )
         updated: list[tuple[VehicleListing, object]] = []
         changed_rows: list[tuple[VehicleListing, object]] = []
+        removed = False
         for v, b in self.current_results:
             if reference_key(v) == ref_key:
                 apply_reference(v, scoped(v))
                 b = score(v, filters)
                 changed_rows.append((v, b))
+            if b.excluded:
+                removed = True
+                continue
             updated.append((v, b))
         self.current_results = updated
+        self._current_result_keys = {self._vehicle_key(v) for v, _b in updated}
 
         if self.active_page == "find" and hasattr(self, "results_table"):
-            for v, b in changed_rows:
-                self.results_table.update_row(v, b)
+            if removed:
+                self.render_results()
+            else:
+                for v, b in changed_rows:
+                    self.results_table.update_row(v, b)
 
         # Price references can materially change Value and BUY NEW INSTEAD. Re-rank only
         # after a short quiet period to avoid the table jumping for every single response.
@@ -1074,14 +1068,13 @@ class CarScoutApp(tk.Tk):
 
     def _rerank_after_price_references(self):
         self._price_rerank_after_id = None
-        if self._closing or not self.current_results:
+        if self._closing:
             return
         filters = self.last_search_filters or SearchFilters(
             brand_preferences=self.brand_prefs if self.use_brand_prefs else {}
         )
-        # Reuse the enriched object set and preserve the selected VIN/listing through sort.
-        vehicles = [v for v, _b in self.current_results]
-        self.current_results = self._score_and_sort(vehicles, filters)
+        # Refill from the candidate pool when an enriched listing is excluded.
+        self.current_results = self._score_and_sort(self.live_results + self.imported, filters)
         self._current_result_keys = {self._vehicle_key(v) for v, _b in self.current_results}
         if self.active_page == "find":
             self.render_results()
@@ -1870,21 +1863,15 @@ class CarScoutApp(tk.Tk):
         if not hasattr(self, "results_table"):
             return
         count = len(self.current_results)
-        verify_count = sum(1 for _v, b in self.current_results if getattr(b, "verification_reasons", []))
         if count:
-            label = (f"Best {ACTIVE_RESULT_LIMIT} active cars" if count >= ACTIVE_RESULT_LIMIT else f"{count} matching cars")
-            if verify_count:
-                label += f" • {verify_count} need history verification"
+            label = (f"Best {ACTIVE_RESULT_LIMIT} cars" if count >= ACTIVE_RESULT_LIMIT else f"{count} matching cars")
         else:
             label = "Ready" if self.ready_state else "0 matching cars"
         self.result_count.configure(text=label)
         if count:
-            hint = "Double-click a car for details, or select it to Save, Compare, or open the exact deal."
+            hint = "Double-click for details. From = base MSRP; ~ = approximate."
             if self.search_in_progress:
-                hint = "Results are usable now. CarScout keeps only a bounded active set while checking a fresh inventory window."
-            original_count = sum(v.original_msrp is not None for v, _ in self.current_results)
-            latest_count = sum(v.latest_new_price is not None for v, _ in self.current_results)
-            hint += f"  •  MSRP: {original_count}/{count} · New: {latest_count}/{count}"
+                hint = "Searching… From = base MSRP; ~ = approximate."
             self.results_table.set_hint(hint)
             self.results_table.set_rows(list(self.current_results), preferred_key=self.selected_result_key)
             self._schedule_price_references(searching=self.search_in_progress)
@@ -1898,7 +1885,7 @@ class CarScoutApp(tk.Tk):
             elif failed:
                 hint = "Inventory sources could not be reached. Open Source status for details."
             else:
-                hint = "No matches. If history requirements are strict, turn off Verified history only to keep candidates with unknown history visible for verification."
+                hint = "No matching deals. Adjust filters or search again."
             self.results_table.set_hint(hint)
         self._update_compare_bar()
 
@@ -2048,7 +2035,7 @@ class CarScoutApp(tk.Tk):
         rows.append(["Mileage"] + [f"{number(v.mileage)} mi" for v in cars])
         rows.append(["Owners"] + [state_text(v.owners) for v in cars])
         rows.append(["Reported accidents"] + [state_text(v.accidents) for v in cars])
-        rows.append(["Title"] + [v.title_status.title() for v in cars])
+        rows.append(["Title"] + [state_text(v.title_status).title() for v in cars])
         rows.append(["Reliability"] + [f"{b.categories.get('Reliability', 0):.0f}/100" for b in bs])
         rows.append(["Ownership cost"] + [f"{b.categories.get('Ownership cost', 0):.0f}/100" for b in bs])
         rows.append(["Combined MPG"] + [state_text(v.mpg_combined) for v in cars])
@@ -2256,17 +2243,17 @@ class CarScoutApp(tk.Tk):
 
         box = self._section_box(parent, "Listing")
         values = [
-            ("Dealer", v.dealer or "Unknown"), ("Sources", listing_source_text(v)),
-            ("Availability", v.availability_status or "Unknown"), ("Last checked", v.last_checked or "Unknown"),
-            ("Listed", f"{v.listed_days} days" if v.listed_days is not None else "Unknown"),
+            ("Dealer", state_text(v.dealer)), ("Sources", listing_source_text(v)),
+            ("Availability", state_text(v.availability_status)), ("Last checked", state_text(v.last_checked)),
+            ("Listed", f"{v.listed_days} days" if v.listed_days is not None else "-"),
             ("Original MSRP", self.price_reference_text(v, "original", compact=False)),
             ("Latest model MSRP", self.price_reference_text(v, "latest", compact=False)),
             ("Best nearby new", self.price_reference_text(v, "comparable", compact=False)),
-            ("Original MSRP source", v.original_msrp_source or "Resolving / unavailable"),
-            ("Latest MSRP source", v.latest_new_price_source or "Resolving / unavailable"),
-            ("Nearby new source", v.comparable_new_source or "Resolving / unavailable"),
-            ("Nearby new dealer", v.comparable_new_dealer or "Unknown"),
-            ("Price drop", money(v.price_drop) if v.price_drop is not None else "Unknown"), ("Estimated local market", money(v.local_market_value)),
+            ("Original MSRP source", state_text(v.original_msrp_source)),
+            ("Latest MSRP source", state_text(v.latest_new_price_source)),
+            ("Nearby new source", state_text(v.comparable_new_source)),
+            ("Nearby new dealer", state_text(v.comparable_new_dealer)),
+            ("Price drop", money(v.price_drop) if v.price_drop is not None else "-"), ("Estimated local market", money(v.local_market_value)),
         ]
         self._kv(box, values)
         for label, url in (("Original MSRP source", v.original_msrp_source_url), ("New MSRP source", v.latest_new_price_source_url)):
@@ -2290,7 +2277,7 @@ class CarScoutApp(tk.Tk):
     def _history_tab(self, parent, v, b):
         box = self._section_box(parent, "History")
         self._kv(box, [
-            ("Title", v.title_status.title()), ("Owners", state_text(v.owners)), ("Reported accidents", state_text(v.accidents)),
+            ("Title", state_text(v.title_status).title()), ("Owners", state_text(v.owners)), ("Reported accidents", state_text(v.accidents)),
             ("Accident severity", v.accident_severity.title()), ("Structural damage", state_text(v.structural_damage)),
             ("Airbag deployment", state_text(v.airbag_deployment)), ("Rental / fleet", state_text(v.rental_or_fleet)),
         ])
@@ -2314,8 +2301,8 @@ class CarScoutApp(tk.Tk):
     def _costs_tab(self, parent, v, b):
         box = self._section_box(parent, "Ownership cost snapshot")
         self._kv(box, [
-            ("Combined MPG", state_text(v.mpg_combined)), ("Fuel grade", v.fuel_grade or "Unknown"),
-            ("Maintenance cost index", f"{v.maintenance_cost_index:.2f}× baseline" if v.maintenance_cost_index is not None else "Unknown"),
+            ("Combined MPG", state_text(v.mpg_combined)), ("Fuel grade", state_text(v.fuel_grade)),
+            ("Maintenance cost index", f"{v.maintenance_cost_index:.2f}× baseline" if v.maintenance_cost_index is not None else "-"),
             ("Known/suspected repairs", f"{money(b.repair_low)}–{money(b.repair_high)}" if b.repair_high else "Cost unknown" if v.repair_issues else "None reported"),
             ("Comparable used asking price", f"{money(v.local_market_value)} ({v.market_sample_count} peers)" if v.local_market_value else "Insufficient comparable listings"),
             ("Effective purchase cost", f"{money(b.effective_cost_low)}–{money(b.effective_cost_high)}"),
@@ -2325,9 +2312,9 @@ class CarScoutApp(tk.Tk):
 
     def _specs_tab(self, parent, v, b):
         box = self._section_box(parent, "Powertrain")
-        self._kv(box, [("Engine", v.engine or "Unknown"), ("Transmission", v.transmission or "Unknown"), ("Drivetrain", v.drivetrain or "Unknown"), ("Model reliability", f"{v.reliability:.1f}/10" if v.reliability is not None else "Unknown")])
+        self._kv(box, [("Engine", state_text(v.engine)), ("Transmission", state_text(v.transmission)), ("Drivetrain", state_text(v.drivetrain)), ("Model reliability", f"{v.reliability:.1f}/10" if v.reliability is not None else "-")])
         box = self._section_box(parent, "Vehicle")
-        self._kv(box, [("VIN", v.vin or "Unknown"), ("Year", v.year), ("Make", v.make), ("Model", v.model), ("Trim", v.trim or "Unknown"), ("Original MSRP", self.price_reference_text(v, "original", compact=False)), ("Latest model MSRP", self.price_reference_text(v, "latest", compact=False))])
+        self._kv(box, [("VIN", state_text(v.vin)), ("Year", v.year), ("Make", v.make), ("Model", v.model), ("Trim", state_text(v.trim)), ("Original MSRP", self.price_reference_text(v, "original", compact=False)), ("Latest model MSRP", self.price_reference_text(v, "latest", compact=False))])
 
     def _kv(self, parent, pairs):
         for k, val in pairs:
@@ -2397,7 +2384,7 @@ class CarScoutApp(tk.Tk):
                 money(v.price),
                 f"{number(v.mileage)} mi",
                 f"{b.recommendation} {b.purchase_score:.0f}/100",
-                v.dealer or "Unknown",
+                state_text(v.dealer),
                 listing_source_text(v),
             ))
 

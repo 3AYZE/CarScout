@@ -85,10 +85,63 @@ def history_verification_reasons(v: VehicleListing, f: SearchFilters) -> list[st
     if not f.rental_fleet_allowed and v.rental_or_fleet is None: missing.append("rental/fleet history")
     return missing
 
+def poor_deal_reason(v: VehicleListing) -> str | None:
+    """Search exclusion, not a claim of a verified new-car dealer offer.
+
+    A configuration-matched MSRP must provide a meaningful discount. A model
+    starting price alone is deliberately more conservative: only hide a near-new
+    asking price for an unidentified trim with substantial mileage, not a known
+    premium trim. Missing or stale evidence never becomes a zero-dollar price.
+    """
+    if v.price <= 0 or v.mileage < 0:
+        return None
+    effective = v.price + repair_totals(v)[1]
+    age = max(0, CURRENT_YEAR - v.year)
+    if v.latest_model_match != "discontinued":
+        current = v.latest_model_year is not None and max(v.year, CURRENT_YEAR - 1) <= v.latest_model_year <= CURRENT_YEAR + 1
+        matched = current and v.latest_model_match in {"exact", "close"}
+        new = None
+        if matched and v.comparable_new_price and v.comparable_new_confidence == "verified" and new_price_fresh(v):
+            new = v.comparable_new_price
+        elif matched and v.latest_new_price and v.latest_new_price_confidence in {"verified", "close"}:
+            new = v.latest_new_price
+        if new and new > 0:
+            required = min(0.035 + min(v.mileage / 100000 * .22, .16) + min(age * .025, .12), .32)
+            if (new - effective) / new < required:
+                return "Insufficient discount versus comparable new price"
+        elif (current and v.latest_model_match in {"approximate", "close"}
+              and v.latest_new_price_confidence == "model_base" and v.latest_new_price
+              and v.latest_new_price > 0 and not v.trim.strip() and v.mileage >= 20000):
+            # Unidentified trim: suppress only obvious near-new asking prices.
+            # When original model-base MSRP also supports the signal, allow a
+            # slightly wider margin; this is a screening heuristic, not appraisal.
+            original_support = (v.original_msrp and v.original_msrp > 0
+                                and v.original_msrp_confidence in {"verified", "close", "model_base"}
+                                and effective >= .95 * v.original_msrp)
+            threshold = .10 if original_support else .05
+            if (v.latest_new_price - effective) / v.latest_new_price <= threshold:
+                return "High-mileage used price too close to new model starting MSRP"
+        # Historical MSRP alone can reject extreme prices on recent used cars
+        # only when trim-specific, not when the available figure is a base price.
+        if (not new and v.original_msrp and v.original_msrp > 0
+                and v.original_msrp_confidence == "verified" and v.trim.strip()
+                and age <= 5 and v.mileage >= 20000
+                and effective >= v.original_msrp):
+            return "Used price at or above verified original MSRP"
+    if (v.local_market_value and v.local_market_value > 0 and v.market_sample_count >= 3
+            and effective > v.local_market_value * 1.10):
+        return "Above comparable used asking prices"
+    return None
+
 def score(v: VehicleListing, f: SearchFilters) -> ScoreBreakdown:
     exclusions = hard_filter_reasons(v, f)
     verification = history_verification_reasons(v, f)
     positives=[]; cautions=[]; reason=[]
+    poor_deal = poor_deal_reason(v)
+    if poor_deal:
+        exclusions.append(poor_deal)
+        cautions.append(poor_deal)
+        reason.append("POOR_DEAL_FILTERED")
     if verification and not f.verified_history_only:
         cautions.append("Verify required history: " + ", ".join(verification))
         reason.append("HISTORY_VERIFICATION_NEEDED")
@@ -280,10 +333,11 @@ def score(v: VehicleListing, f: SearchFilters) -> ScoreBreakdown:
     missing_history = v.title_status=="unknown" or v.accidents is None or v.owners is None or v.structural_damage is None
     if missing_history or value_unverified: purchase=min(purchase,69)
     if used_too_close_to_new: purchase=min(purchase,69)
+    if poor_deal: purchase=min(purchase,49)
     if v.structural_damage or v.airbag_deployment or v.title_status not in {"clean", "unknown"}: purchase=min(purchase,59)
     personal=clamp(purchase+pref_delta)
     if exclusions:
-        recommendation="EXCLUDED"
+        recommendation="POOR VALUE" if poor_deal and len(exclusions)==1 else "EXCLUDED"
     elif critical:
         recommendation="AVOID"
     elif v.history_conflicts:
