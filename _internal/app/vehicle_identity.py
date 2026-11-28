@@ -7,7 +7,7 @@ from typing import Iterable
 # trim field. This is deliberately local/offline; it is not a paid VIN/model API.
 MODEL_FAMILIES: dict[str, tuple[str, ...]] = {
     "Toyota": (
-        "GR Supra", "Avalon", "86", "MR2", "Celica", "Solara", "FJ Cruiser", "Yaris", "Corolla Hatchback", "Corolla Cross Hybrid", "Corolla Hybrid", "Corolla Cross", "GR Corolla", "Grand Highlander",
+        "Avalon", "86", "MR2", "Celica", "Solara", "FJ Cruiser", "Yaris", "Corolla Hatchback", "Corolla Cross Hybrid", "Corolla Hybrid", "Corolla Cross", "GR Corolla", "Grand Highlander",
         "Land Cruiser", "RAV4 Prime", "Prius Prime", "Crown Signia", "Corolla",
         "Camry", "Prius", "RAV4", "Highlander", "4Runner", "Tacoma", "Tundra",
         "Sienna", "Crown", "bZ4X", "GR86", "Supra", "Sequoia", "Venza", "Mirai",
@@ -150,6 +150,9 @@ def normalize_model_trim(make: str, model: str, trim: str = "") -> tuple[str, st
     if _norm(trim) == _norm(model):
         trim = ""
     combined = " ".join(x for x in [model, trim] if (x or "").strip()).strip()
+    # GR Supra and Supra are the same US-market family, unlike GR Corolla.
+    if cmake=="Toyota":
+        combined=re.sub(r"^GR\s+Supra\b","Supra",combined,flags=re.I)
     if cmake=="Honda":
         combined=re.sub(r"^Civic\s+Sedan\b", "Civic", combined, flags=re.I)
     matched, remainder = _prefix_model(cmake, combined)

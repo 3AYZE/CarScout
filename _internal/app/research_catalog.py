@@ -100,7 +100,7 @@ def catalog_key(v: VehicleListing) -> str:
     """
     make, model, trim = normalize_model_trim(v.make, v.model, v.trim)
     parts=[str(int(v.year)), _norm(make), _norm(model), _norm(trim), _norm(v.drivetrain)]
-    fuel=bulk_catalog.configuration_fuel(model,trim,v.engine)
+    fuel=bulk_catalog.configuration_fuel(model,trim,v.fuel_type or v.engine)
     if fuel: parts.append("fuel="+fuel)
     return "|".join(parts)
 
@@ -109,7 +109,7 @@ def trim_key(v: VehicleListing) -> str:
     """Year/make/model/trim fallback when drivetrain is missing from a listing."""
     make, model, trim = normalize_model_trim(v.make, v.model, v.trim)
     parts=[str(int(v.year)), _norm(make), _norm(model), _norm(trim), ""]
-    fuel=bulk_catalog.configuration_fuel(model,trim,v.engine)
+    fuel=bulk_catalog.configuration_fuel(model,trim,v.fuel_type or v.engine)
     if fuel: parts.append("fuel="+fuel)
     return "|".join(parts)
 
@@ -123,7 +123,7 @@ def market_key(v: VehicleListing) -> str:
     return "|".join([
         _norm(v.make), _norm(v.model), _norm(v.trim), _norm(v.drivetrain),
         _norm(v.search_location), str(v.search_radius_miles or ""),
-        bulk_catalog.configuration_fuel(v.model,v.trim,v.engine),
+        bulk_catalog.configuration_fuel(v.model,v.trim,v.fuel_type or v.engine),
     ])
 
 
@@ -354,7 +354,7 @@ class VehicleCatalog:
                 if payload.get("latest_new_price"): payload["latest_new_price_confidence"] = "model_base"; payload["latest_model_match"] = "approximate"
             return payload
         # A fuel-unspecified model-base row is not an identified hybrid/EV reference.
-        if bulk_catalog.configuration_fuel(v.model,v.trim,v.engine): return None
+        if bulk_catalog.configuration_fuel(v.model,v.trim,v.fuel_type or v.engine): return None
         base = store.get_vehicle_reference(model_base_key(v))
         if base and (base.get("original_msrp") or base.get("latest_new_price")):
             payload = dict(base)
@@ -398,7 +398,7 @@ class VehicleCatalog:
                 store.set_vehicle_reference(trim_key(v), stable)
             # If the lookup only achieved model-base confidence, also publish a model
             # base key so sibling trims can use it as a clearly labeled fallback.
-            if not v.trim and not bulk_catalog.configuration_fuel(v.model,v.trim,v.engine):
+            if not v.trim and not bulk_catalog.configuration_fuel(v.model,v.trim,v.fuel_type or v.engine):
                 store.set_vehicle_reference(model_base_key(v), stable)
 
 

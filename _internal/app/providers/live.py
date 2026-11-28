@@ -15,7 +15,7 @@ from .web_import import parse_listing_html, _history_from_text
 from ..evidence import merge, disclosed_issues
 from ..models import SearchFilters, VehicleListing
 from ..vehicle_identity import split_vehicle_title, normalize_model_trim
-from ..vehicle_options import selection_reasons, discovery_keyword, SPORT_TARGETS
+from ..vehicle_options import selection_reasons, discovery_keyword, SPORT_TARGETS, reported_attributes
 
 UA = {
     "User-Agent": (
@@ -315,6 +315,7 @@ class TrueCarProvider(ListingProvider):
             # TrueCar headings frequently omit trim; the matching detail link
             # includes it. Do not use the whole card's feature text as a trim.
             for link in card.select('a[href*="/used-cars-for-sale/listing/"]'):
+                if link.get("href","").split("?")[0]!=href.split("?")[0]: continue
                 label=link.get("aria-label") or link.get_text(" ",strip=True)
                 if not re.search(r"^View details for\s+",label,re.I): continue
                 detail=re.sub(r"^View details for\s+","",label,flags=re.I).replace(","," ")
@@ -364,7 +365,7 @@ class TrueCarProvider(ListingProvider):
                 source_links={"TrueCar": url}, image_url=_best_image_url(card, self.base),
                 availability_status="Listed on TrueCar", last_checked=datetime.now(timezone.utc).isoformat(timespec="seconds"),
                 owners=owners, accidents=accidents, title_status=title_status, structural_damage=structural,
-                drivetrain=_drive(text), airbag_deployment=_history_from_text(text).get("airbag_deployment"), repair_issues=disclosed_issues(text), mpg_combined=mpg, original_msrp=original_msrp,
+                drivetrain=_drive(text), **reported_attributes(text), airbag_deployment=_history_from_text(text).get("airbag_deployment"), repair_issues=disclosed_issues(text), mpg_combined=mpg, original_msrp=original_msrp,
                 original_msrp_source=("TrueCar listing" if original_msrp else ""),
                 original_msrp_confidence=("close" if original_msrp else "unknown"),
                 latest_new_price=(original_msrp if original_msrp and year >= date.today().year else None),
@@ -517,7 +518,7 @@ class CarsComProvider(ListingProvider):
                 source="Cars.com", source_url=url, source_search_url=search_url,
                 source_links={"Cars.com": url}, image_url=_best_image_url(node, self.base),
                 owners=owners, accidents=accidents, title_status=title_status, structural_damage=structural,
-                drivetrain=_drive(text), airbag_deployment=_history_from_text(text).get("airbag_deployment"), repair_issues=disclosed_issues(text), mpg_combined=_mpg(text), availability_status="Listed on Cars.com",
+                drivetrain=_drive(text), **reported_attributes(text), airbag_deployment=_history_from_text(text).get("airbag_deployment"), repair_issues=disclosed_issues(text), mpg_combined=_mpg(text), availability_status="Listed on Cars.com",
                 last_checked=datetime.now(timezone.utc).isoformat(timespec="seconds"),
                 data_sources={"listing": "reported", "title_status": "reported" if title_status != "unknown" else "unknown",
                               "accidents": "reported" if accidents is not None else "unknown", "owners": "reported" if owners is not None else "unknown"},
@@ -641,7 +642,7 @@ class AutoTraderProvider(ListingProvider):
                 source="Autotrader", source_url=url, source_search_url=search_url,
                 source_links={"Autotrader": url}, image_url=_best_image_url(node, self.base),
                 owners=owners, accidents=accidents, title_status=title_status, structural_damage=structural,
-                drivetrain=_drive(text), airbag_deployment=_history_from_text(text).get("airbag_deployment"), repair_issues=disclosed_issues(text), mpg_combined=_mpg(text), availability_status="Listed on Autotrader",
+                drivetrain=_drive(text), **reported_attributes(text), airbag_deployment=_history_from_text(text).get("airbag_deployment"), repair_issues=disclosed_issues(text), mpg_combined=_mpg(text), availability_status="Listed on Autotrader",
                 last_checked=datetime.now(timezone.utc).isoformat(timespec="seconds"),
                 data_sources={"listing": "reported", "title_status": "reported" if title_status != "unknown" else "unknown",
                               "accidents": "reported" if accidents is not None else "unknown", "owners": "reported" if owners is not None else "unknown"},

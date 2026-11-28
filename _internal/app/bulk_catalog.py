@@ -240,14 +240,14 @@ def lookup(v):
     m,n,t=normalize_model_trim(v.make,v.model,v.trim)
     rows=index().get((key(m),key(n)),{})
     if not rows: return {}
-    out={}; r,conf=_choose(rows.get(v.year,[]),t,v.drivetrain,n,v.engine)
+    out={}; r,conf=_choose(rows.get(v.year,[]),t,v.drivetrain,n,v.fuel_type or v.engine)
     if r:
         out.update(original_msrp=r[5],original_msrp_source=r[6],original_msrp_source_url=r[7],original_msrp_confidence=conf)
     if not is_known_discontinued(m,n,date.today().year)[0]:
         years=sorted((y for y in rows if max(v.year,date.today().year-1)<=y<=date.today().year+1),reverse=True)
         choices=[]
         for y in years:
-            r,conf=_choose(rows[y],t,v.drivetrain,n,v.engine)
+            r,conf=_choose(rows[y],t,v.drivetrain,n,v.fuel_type or v.engine)
             if r: choices.append((conf=='close',y,r,conf))
         if choices:
             _,y,r,conf=max(choices,key=lambda x:(x[0],x[1]))

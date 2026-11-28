@@ -177,6 +177,16 @@ def parse_listing_html(url: str, html: str, source_name: str | None = None) -> V
     m = re.search(r"\bDrivetrain\s+(.{3,50}?)(?:\s+MPG\b|\s+Fuel type\b|\s+Transmission\b)", body_text, re.I)
     if m: drivetrain = m.group(1).strip()
 
+    # Prefer explicit structured specification fields when supplied.
+    def specification(value):
+        if isinstance(value,dict): value=value.get("name") or value.get("value")
+        return value.strip() if isinstance(value,str) else ""
+    engine=specification(vehicle.get("vehicleEngine",{}).get("name")) if isinstance(vehicle.get("vehicleEngine"),dict) and specification(vehicle.get("vehicleEngine",{}).get("name")) else engine
+    transmission=specification(vehicle.get("vehicleTransmission")) or transmission
+    drivetrain=specification(vehicle.get("driveWheelConfiguration")).split("/")[-1].removesuffix("Drive") or drivetrain
+    body_style=specification(vehicle.get("bodyType"))
+    fuel_type=specification(vehicle.get("fuelType"))
+
     vin = vehicle.get("vehicleIdentificationNumber")
     if not vin:
         m = re.search(r"\bVIN[:\s]+([A-HJ-NPR-Z0-9]{17})\b", body_text, re.I)
@@ -196,7 +206,7 @@ def parse_listing_html(url: str, html: str, source_name: str | None = None) -> V
         image_url=urljoin(url, _image_value(vehicle.get("image", ""))) if _image_value(vehicle.get("image", "")) else "",
         owners=history.get("owners"), accidents=history.get("accidents"), title_status=history.get("title_status","unknown"),
         structural_damage=history.get("structural_damage"), airbag_deployment=history.get("airbag_deployment"),
-        mpg_combined=mpg, engine=engine, transmission=transmission, drivetrain=drivetrain,
+        mpg_combined=mpg, engine=engine, transmission=transmission, drivetrain=drivetrain, body_style=body_style, fuel_type=fuel_type,
         availability_status="Listed", last_checked=datetime.now(timezone.utc).isoformat(timespec="seconds"),
         data_sources=ds, repair_issues=disclosed_issues(str(vehicle.get("description") or "")),
     )

@@ -41,7 +41,7 @@ def merge(a,b):
             val=max(known,key=lambda z:risk.get(z,1))
         else: val=max(known)
         setattr(v,field,val)
-    for field in ('image_url','engine','transmission','drivetrain','mpg_combined','service_records','maintenance_gap','condition_notes'):
+    for field in ('image_url','engine','transmission','drivetrain','body_style','fuel_type','mpg_combined','service_records','maintenance_gap','condition_notes'):
         if getattr(v,field) in (None,''): setattr(v,field,getattr(other,field))
     issues={i.name.casefold():i for i in other.repair_issues}
     for i in primary.repair_issues:
@@ -55,7 +55,7 @@ def market_estimates(vehicles):
     groups=defaultdict(list)
     def key(v):
         m,n,t=normalize_model_trim(v.make,v.model,v.trim)
-        return (v.year,m.casefold(),n.casefold(),t.casefold(),v.drivetrain.casefold(),v.search_location.casefold(),v.search_radius_miles,v.title_status,configuration_fuel(n,t,v.engine))
+        return (v.year,m.casefold(),n.casefold(),t.casefold(),v.drivetrain.casefold(),v.search_location.casefold(),v.search_radius_miles,v.title_status,configuration_fuel(n,t,v.fuel_type or v.engine))
     for v in vehicles:
         # Unknown trim/title/drivetrain aren't assumed equivalent. Exclude known damage.
         if fresh(v) and v.trim and v.drivetrain and v.title_status=='clean' and v.accidents==0 and v.structural_damage is False and not v.repair_issues and not v.history_conflicts and v.search_location and v.distance_miles is not None and (v.search_radius_miles is None or v.distance_miles<=v.search_radius_miles):

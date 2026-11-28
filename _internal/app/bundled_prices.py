@@ -61,10 +61,10 @@ def lookup(v):
         trim={'sport':'Sport Hybrid','sportl':'Sport-L Hybrid','sporttouring':'Sport Touring Hybrid'}.get(norm(trim),trim)
     def pick(rows,year,url):
         candidates=[bulk_catalog.record(year,make,model,tr,dr,amount,make,url,bulk_catalog.variant(model+' '+tr) or 'ice') for tr,dr,amount in rows]
-        r,conf=bulk_catalog._choose([r for r in candidates if r],trim,v.drivetrain,model,v.engine)
+        r,conf=bulk_catalog._choose([r for r in candidates if r],trim,v.drivetrain,model,v.fuel_type or v.engine)
         if not r: return None,'unknown'
         return (r[3],r[4].upper(),r[5]), 'verified' if conf=='close' else conf
-    wanted=bulk_catalog.configuration_fuel(model,trim,v.engine)
+    wanted=bulk_catalog.configuration_fuel(model,trim,v.fuel_type or v.engine)
     out={}
     if (v.year,*family) in INDEX:
         url,rows=INDEX[v.year,*family]; r,conf=pick(rows,v.year,url)

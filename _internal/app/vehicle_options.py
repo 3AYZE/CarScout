@@ -42,7 +42,7 @@ BODY = {kind:_pairs(mapping) for kind,mapping in {
     "Truck":{"Ford":"F-150|F-150 Lightning|F-150 Raptor|Ranger|Ranger Raptor|Maverick|Super Duty","Toyota":"Tacoma|Tundra","Chevrolet":"Silverado 1500|Silverado 2500HD|Silverado 3500HD|Silverado EV|Colorado","GMC":"Sierra 1500|Canyon","Ram":"1500|1500 Classic|2500|3500","Nissan":"Frontier|Titan","Honda":"Ridgeline","Hyundai":"Santa Cruz","Jeep":"Gladiator","Tesla":"Cybertruck","Rivian":"R1T"},
     "Minivan":{"Toyota":"Sienna","Honda":"Odyssey","Kia":"Carnival","Chrysler":"Pacifica|Voyager","Dodge":"Grand Caravan"},
     "Van":{"Ram":"ProMaster"},
-    "Hatchback":{"Toyota":"Corolla Hatchback|GR Corolla|Prius|Prius Prime","Honda":"Civic Hatchback|Civic Type R|Fit","Volkswagen":"Golf|Golf GTI|Golf R","Kia":"K4 Hatchback|Soul","Hyundai":"Veloster|Veloster N","Nissan":"Leaf","Chevrolet":"Bolt EV|Spark","Subaru":"Crosstrek"},
+    "Hatchback":{"Toyota":"Corolla Hatchback|GR Corolla|Prius|Prius Prime","Honda":"Civic Hatchback|Civic Type R|Fit","Volkswagen":"Golf|Golf GTI|Golf R","Kia":"K4 Hatchback|Soul","Hyundai":"Veloster|Veloster N","Nissan":"Leaf","Chevrolet":"Bolt EV|Spark"},
     "Wagon":{"Subaru":"Outback","Volvo":"V60|V90","Audi":"RS 6 Avant"},
     "Coupe":{"Toyota":"GR86|86|GR Supra|Supra","Subaru":"BRZ","Nissan":"GT-R|Z","Lexus":"RC|LC","Porsche":"718 Cayman","BMW":"M2"},
     "Convertible":{"Porsche":"718 Boxster","Mazda":"MX-5 Miata","Honda":"S2000","Pontiac":"Solstice","Saturn":"Sky"},
@@ -131,3 +131,17 @@ def discovery_keyword(f):
         "" if f.fuel_type=="Any" else f.fuel_type,
         "" if f.drivetrain=="Any" else f.drivetrain,
         "" if f.transmission=="Any" else f.transmission] if x))
+
+
+def reported_attributes(text):
+    """Extract only explicitly labeled, unambiguous specifications from cards."""
+    out={}
+    specs={
+        "fuel_type":r"\bFuel(?: type)?\s*:\s*(Plug[- ]in hybrid|Hybrid|Electric|Diesel|Gasoline|Gas|Petrol)\b",
+        "body_style":r"\bBody(?: style| type)?\s*:\s*(SUV|Crossover|Sedan|Coupe|Convertible|Hatchback|Wagon|Pickup|Truck|Minivan|Van)\b",
+        "transmission":r"\bTransmission\s*:\s*(CVT|Automatic|Manual|[5-9][- ]speed (?:Automatic|Manual))\b",
+    }
+    for field,pattern in specs.items():
+        vals={m.group(1).strip() for m in re.finditer(pattern,text or "",re.I)}
+        if len({x.casefold() for x in vals})==1: out[field]=next(iter(vals))
+    return out

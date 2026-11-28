@@ -388,7 +388,7 @@ def test_unknown_options_do_not_match_explicit_filter():
 def test_expanded_models_and_brand_aliases():
     assert split_vehicle_title("2024 Ferrari 296 GTB")== (2024,"Ferrari","296 GTB","")
     assert split_vehicle_title("2023 Rolls-Royce Ghost")== (2023,"Rolls-Royce","Ghost","")
-    assert split_vehicle_title("2023 Toyota GR Supra 3.0")== (2023,"Toyota","GR Supra","3.0")
+    assert split_vehicle_title("2023 Toyota GR Supra 3.0")== (2023,"Toyota","Supra","3.0")
 
 def test_targeted_source_urls():
     from app.providers.live import TrueCarProvider, CarsComProvider, AutoTraderProvider
@@ -404,3 +404,21 @@ def test_fresh_default_preferences_are_neutral(catalog):
     state=CarScoutApp._default_find_state(None)
     assert state["location"]=="" and state["make"]=="Any" and state["rank"]=="Best overall"
     assert len(DEFAULT_BRAND_PREFS)>=50 and set(DEFAULT_BRAND_PREFS.values())=={"neutral"}
+
+
+def test_reported_filter_attributes_and_merge():
+    from app.vehicle_options import reported_attributes, fuel_type, transmission,body_style
+    from app.evidence import merge
+    attrs=reported_attributes("Fuel type: Gasoline Body style: Coupe Transmission: Manual")
+    v=car(make="Ford",model="Mustang",trim="GT",**attrs)
+    assert (fuel_type(v),transmission(v),body_style(v))==("Gasoline","Manual","Coupe")
+    assert reported_attributes("Remote engine start Hybrid sound system")=={}
+    assert reported_attributes("Fuel: Gasoline Fuel: Electric")=={}
+    combined=merge(v,car(make="Ford",model="Mustang",trim="GT"))
+    assert combined.fuel_type=="Gasoline" and combined.body_style=="Coupe"
+    assert body_style(car(make="Subaru",model="Crosstrek",trim="Premium"))=="SUV / Crossover"
+
+def test_explicit_fuel_isolates_pricing_cache():
+    from app.research_catalog import catalog_key,market_key
+    a=car(fuel_type="Gasoline"); b=car(fuel_type="Hybrid")
+    assert catalog_key(a)!=catalog_key(b) and market_key(a)!=market_key(b)
