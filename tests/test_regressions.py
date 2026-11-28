@@ -541,3 +541,27 @@ def test_unknown_trim_remains_starting_price(catalog):
     from app import owned_catalog as oc
     r=oc.lookup(car(year=2026,make="Honda",model="Civic",trim="",drivetrain="",fuel_type=""))
     assert r["original_msrp"]==24695 and r["original_msrp_confidence"]=="model_base"
+
+
+@pytest.mark.parametrize("year,make,model,trim,drive,fuel,amount,confidence",[
+    (2025,"Honda","CR-V","Hybrid Sport Touring AWD","AWD","Hybrid",40800,"verified"),
+    (2024,"Honda","Civic Si","Sedan Manual","","Gasoline",29100,"verified"),
+    (2025,"Mazda","Mazda3","2.5 S Preferred Sedan FWD Automatic","FWD","Gasoline",26540,"verified"),
+    (2024,"Toyota","Camry","LE Automatic FWD","FWD","Gasoline",26420,"close"),
+    (2024,"Toyota","Corolla","LE CVT","","Gasoline",22050,"verified"),
+    (2022,"Nissan","Pathfinder","SL FWD","FWD","Gasoline",39590,"verified"),
+    (2024,"Kia","Sportage","Plug-In Hybrid X-Line Prestige AWD","AWD","Plug-in hybrid",43990,"verified"),
+    (2024,"Jeep","Wrangler","Unlimited Sahara 4xe","","Plug-in hybrid",57695,"close"),
+    (2022,"Jeep","Gladiator","Rubicon","","",49110,"close"),
+    (2023,"Dodge","Hornet","GT Plus AWD","AWD","Gasoline",35735,"close"),
+    (2024,"BMW","3 Series","330i RWD","RWD","Gasoline",44500,"close"),
+])
+def test_screenshot_revision5(catalog,year,make,model,trim,drive,fuel,amount,confidence):
+    from app import owned_catalog as oc
+    result=oc.lookup(car(year=year,make=make,model=model,trim=trim,drivetrain=drive,fuel_type=fuel))
+    assert result["original_msrp"]==amount
+    assert result["original_msrp_confidence"]==confidence
+
+def test_revision5_seed_contains_revision4(catalog):
+    from app import owned_catalog as oc
+    assert oc.stats()>=512

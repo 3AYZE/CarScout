@@ -60,3 +60,7 @@ New users start with neutral brand preferences, no preset city, and unrestricted
 ## v0.32 — Screenshot-driven historical coverage
 
 Owned catalog revision 3 contains 297 records (+85), covering additional Honda Accord/HR-V/Civic, Infiniti QX60, Volkswagen Tiguan/Taos, Mitsubishi Eclipse Cross, Nissan Kicks, Toyota RAV4 hybrid and Mazda CX-90 configurations. Published model-year MSRP snapshots are not individual vehicle window-sticker prices or necessarily launch-day prices. Secondary publisher MSRP references are labeled close rather than verified. Existing trim-unknown results remain starting-price references. 4MOTION/4MATIC/S-AWC drive aliases are supported. New installations default to Dark; explicit existing theme settings are preserved. Historical coverage remains incomplete.
+
+## v0.33 — Screenshot catalog expansion and bundled data refresh
+
+Catalog revision 5 contains 512 MSRP records (+85 sourced configurations). Includes all revision 4 records directly in the executable, so users without private GitHub credentials can use the new catalog offline. Adds narrow listing aliases for Wrangler Unlimited 4xe, Civic Si, CR-V hybrid trim ordering, duplicated GLA and transmission/drivetrain suffixes for selected Toyota/Mazda listings. Prices are published snapshots, not VIN-specific factory sticker totals. Missing configurations remain unverified; cab/engine/body variants are not stripped indiscriminately.

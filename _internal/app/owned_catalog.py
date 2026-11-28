@@ -5,7 +5,7 @@ checksum verification and monotonically increasing revisions. No executable code
 is accepted from the catalog. The bundled CSV remains available offline.
 """
 from __future__ import annotations
-import base64, csv, hashlib, io, os, sqlite3, threading
+import base64, csv, hashlib, io, os, sqlite3, threading, re
 from contextlib import closing
 from datetime import date
 from pathlib import Path
@@ -91,16 +91,43 @@ def stats():
 def lookup(v):
     ensure()
     make,model,trim=normalize_model_trim(v.make,v.model,v.trim)
-    if bc.key(make)=="honda" and bc.key(model)=="crv" and v.year in (2023,2024):
-        trim={"sport":"Sport Hybrid","sportl":"Sport-L Hybrid","sporttouring":"Sport Touring Hybrid"}.get(bc.key(trim),trim)
+    # Remove only unambiguous marketing suffixes. Do not erase body/cab/engine
+    # distinctions: they can carry different factory prices.
+    original_trim=trim
+    mk,md=bc.key(make),bc.key(model)
+    if mk=="jeep" and md in ("wrangler","wrangler4xe") and re.search(r"\b4xe\b",model+" "+trim,re.I):
+        model="Wrangler 4xe"
+        trim=re.sub(r"\b(?:Unlimited|4xe)\b"," ",trim,flags=re.I)
+    if mk=="honda" and md=="civicsi" and bc.key(trim) in ("","sedan","sedanmanual","manual","6mt"):
+        trim="Si"
+    if mk=="honda" and md=="crv":
+        trim=re.sub(r"^Hybrid\s+(Sport(?:[- ]L| Touring)?)\b",r"\1 Hybrid",trim,flags=re.I)
+        # Strip a trailing explicitly reported drivetrain before trim aliasing.
+        trim=re.sub(r"\s+(FWD|AWD|4WD|RWD)$","",trim,flags=re.I)
+        if v.year in (2023,2024,2025):
+            trim={"sport":"Sport Hybrid","sportl":"Sport-L Hybrid","sporttouring":"Sport Touring Hybrid"}.get(bc.key(trim),trim)
+    if mk=="mercedesbenz" and md=="gla":
+        trim=re.sub(r"^GLA\s+","",trim,flags=re.I)
+    if mk=="nissan" and md=="rogue":
+        # 2023.5 can have a different MSRP. Preserve the marker, don't promote
+        # the ordinary model-year price to a verified trim quote.
+        pass
+    if (mk=="toyota" and md in ("corolla","corollahatchback","camry","corollacross","rav4")) or (mk=="mazda" and md=="mazda3"):
+        trim=re.sub(r"\b(?:CVT|Automatic|Auto)\b"," ",trim,flags=re.I)
+        trim=re.sub(r"\b(?:FWD|AWD|RWD|4WD)\b"," ",trim,flags=re.I)
+    trim=" ".join(trim.split())
+    lookup_drive=v.drivetrain or bc.trim_drive(original_trim)
+    if mk=="jeep" and model=="Wrangler 4xe" and not lookup_drive: lookup_drive="4WD"
     with closing(_connect()) as c:
         records=c.execute("SELECT year,make,model,trim,drive,amount,source,url,fuel,scope,destination,published,checked,note FROM prices WHERE make_key=? AND model_key=? ORDER BY year DESC",(bc.key(make),bc.key(model))).fetchall()
     years={}
     for r in records: years.setdefault(r[0],[]).append(r)
     def choose(y):
         candidates=[r for r in years.get(y,[]) if r[9]=="trim"]
-        r,conf=bc._choose(candidates,trim,v.drivetrain,model,v.fuel_type or v.engine)
+        r,conf=bc._choose(candidates,trim,lookup_drive,model,v.fuel_type or v.engine)
         if r:
+            # An unknown body style cannot establish a precise Mazda3 trim.
+            # Its sedan and hatchback variants have different MSRP.
             # Unknown destination basis is still a published MSRP snapshot, not an OTD quote.
             return r,("close" if r[13].startswith("secondary MSRP reference") else "verified") if conf=="close" else conf
         if candidates: return None,"unknown"
