@@ -442,7 +442,8 @@ def test_owned_catalog_invalid_update_keeps_data(catalog):
     assert oc.stats()==n
     data=oc.SEED.read_bytes()
     assert not oc.install(data)
-    with pytest.raises(ValueError): oc.install(data.replace(b"25895",b"25896"))
+    # Change only a note; a same-revision content change must be rejected.
+    with pytest.raises(ValueError): oc.install(data.replace(b"migrated published snapshot",b"modified published snapshot",1))
     assert oc.stats()==n
 
 def test_owned_catalog_revision_update(catalog):
@@ -451,7 +452,8 @@ def test_owned_catalog_revision_update(catalog):
     n=oc.stats()
     data=oc.SEED.read_bytes()
     rows=list(csv.reader(io.StringIO(data.decode())))
-    for row in rows[1:]: row[0]="2"
+    next_revision=str(int(rows[1][0])+1)
+    for row in rows[1:]: row[0]=next_revision
     out=io.StringIO();csv.writer(out).writerows(rows)
     assert oc.install(out.getvalue().encode())
     assert not oc.install(data)
@@ -479,3 +481,38 @@ def test_preview_layout_and_theme_windows(catalog):
         assert app.cget("bg")==LIGHT["BG"]
     finally:
         app._on_close()
+
+
+def test_owned_rogue_historical_trim_prices(catalog):
+    from app.bundled_prices import lookup
+    for year,expected in [(2021,28740),(2022,29890),(2023,30550),(2024,31510)]:
+        v=car(year=year,make="Nissan",model="Rogue",trim="SV",drivetrain="AWD")
+        r=lookup(v)
+        assert r["original_msrp"]==expected and r["original_msrp_confidence"]=="verified"
+        assert "nissannews.com" in r["original_msrp_source_url"]
+
+def test_owned_catalog_download_validation(catalog,monkeypatch):
+    from app import owned_catalog as oc
+    import csv,io,base64,hashlib
+    oc.ensure()
+    rows=list(csv.reader(io.StringIO(oc.SEED.read_text(encoding="utf-8"))))
+    revision=str(int(rows[1][0])+1)
+    for row in rows[1:]: row[0]=revision
+    out=io.StringIO();csv.writer(out).writerows(rows)
+    data=out.getvalue().encode()
+    payload={"size":len(data),"encoding":"base64","content":base64.b64encode(data).decode(),"sha":hashlib.sha1(b"blob "+str(len(data)).encode()+b"\0"+data).hexdigest()}
+    class Response:
+        status_code=200
+        def __enter__(self): return self
+        def __exit__(self,*a): pass
+        def raise_for_status(self): pass
+        def json(self): return payload
+    def get(url,**kwargs):
+        assert "/contents/" in url and kwargs["headers"]["Authorization"]=="Bearer test-read-token"
+        return Response()
+    monkeypatch.setattr(oc.requests,"get",get)
+    assert oc.sync("test-read-token")
+    assert not oc.sync("test-read-token")
+    payload["sha"]="0"*40
+    with pytest.raises(ValueError,match="checksum"): oc.sync("test-read-token")
+    assert oc.stats()==len(rows)-1

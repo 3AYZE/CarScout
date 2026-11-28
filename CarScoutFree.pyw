@@ -87,8 +87,8 @@ from desktop_app import CarScoutApp
 if __name__ == "__main__":
     app = CarScoutApp()
     if "--smoke-test" in sys.argv:
-        from app import bulk_catalog
-        if sum(bulk_catalog.stats().values()) < 700:
+        from app import bulk_catalog, owned_catalog
+        if sum(bulk_catalog.stats().values()) < 700 or owned_catalog.stats() < 180:
             app._on_close()
             raise SystemExit("Bundled catalog is missing or incomplete")
         app.after(1800, app._on_close)
