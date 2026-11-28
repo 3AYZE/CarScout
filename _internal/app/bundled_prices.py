@@ -8,6 +8,9 @@ from datetime import date
 
 # Each table: year, make, model, source URL, (trim, drive, MSRP).
 TABLES = [
+# Published US launch MSRP, excluding destination and options.
+(2024,'Honda','HR-V','https://hondanews.com/en-US/honda-automobiles/releases/release-0f1531ecbc582037dc308c097206f94d-2024-honda-hr-v-pricing-and-epa-ratings',[('LX','FWD',24100),('LX','AWD',25600),('Sport','FWD',25650),('Sport','AWD',27150),('EX-L','FWD',27650),('EX-L','AWD',29150)]),
+(2025,'Kia','K5','https://www.kiamedia.com/us/en/media/pressreleases/22031/kia-america-announces-2025-k5-pricing',[('LXS','FWD',26990),('GT-Line','FWD',27990),('GT-Line','AWD',29590),('EX','FWD',34490),('GT','FWD',33090)]),
 # Historical manufacturer-published base MSRP snapshots; not individual window stickers.
 (2022,"Honda","Civic","https://hondanews.com/en-US/releases/release-f8bfb43dd94cc82c09a8314c0b022438-2022-honda-civic-sedan-pricing-and-epa-ratings",[("LX","FWD",21900),("Sport","FWD",23300),("EX","FWD",24900),("Touring","FWD",28500)]),
 (2023,"Honda","Civic","https://hondanews.com/en-US/releases/release-debfb64d3442ca2ee1dfe9d9410067d0-2023-honda-civic-sedan-pricing-and-epa-ratings",[("LX","FWD",23750),("Sport","FWD",25350),("EX","FWD",26750),("Touring","FWD",30350)]),
@@ -72,13 +75,16 @@ def lookup(v):
         years={y for y,m,n in INDEX if (m,n)==family and max(v.year,date.today().year-1)<=y<=date.today().year+1}
         if wanted in ('','ice'):
             years.update(y for y,m,n in BASE_ONLY if (m,n)==family and max(v.year,date.today().year-1)<=y<=date.today().year+1)
+        choices=[]
         for y in sorted(years,reverse=True):
             if (y,*family) in INDEX:
                 url,rows=INDEX[y,*family]; r,conf=pick(rows,y,url)
                 if not r: continue
-                out.update(latest_model_year=y,latest_model_trim=f'{model} {r[0]} {r[1]}',latest_new_price=r[2],latest_new_price_source=f'{make} published base MSRP ({y})',latest_new_price_source_url=url,latest_new_price_confidence=conf,latest_model_match='close' if conf=='verified' else 'approximate')
+                candidate=dict(latest_model_year=y,latest_model_trim=f'{model} {r[0]} {r[1]}',latest_new_price=r[2],latest_new_price_source=f'{make} published base MSRP ({y})',latest_new_price_source_url=url,latest_new_price_confidence=conf,latest_model_match='close' if conf=='verified' else 'approximate')
             else:
-                amount,url=BASE_ONLY[y,*family]; out.update(latest_model_year=y,latest_model_trim=model,latest_new_price=amount,latest_new_price_source="Published starting MSRP",latest_new_price_source_url=url,latest_new_price_confidence="model_base",latest_model_match="approximate")
-            break
+                amount,url=BASE_ONLY[y,*family]; candidate=dict(latest_model_year=y,latest_model_trim=model,latest_new_price=amount,latest_new_price_source="Published starting MSRP",latest_new_price_source_url=url,latest_new_price_confidence="model_base",latest_model_match="approximate")
+            choices.append(candidate)
+        if choices:
+            out.update(max(choices,key=lambda c:(bulk_catalog.PRICE_RANK.get(c['latest_new_price_confidence'],0),c['latest_model_year'])))
     if out: out.update(catalog_match='bundled_2026_11_v22',status='bundled',verified_date='2026-11-27')
     return out

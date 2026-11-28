@@ -1431,13 +1431,31 @@ class PriceReferenceEngine:
         return payload
 
 def apply_reference(v: VehicleListing, payload: dict) -> VehicleListing:
-    for field in (
-        "original_msrp", "original_msrp_source", "original_msrp_source_url", "original_msrp_confidence",
-        "latest_new_price", "latest_model_year", "latest_model_trim",
-        "latest_new_price_source", "latest_new_price_source_url", "latest_new_price_confidence", "latest_model_match",
-        "comparable_new_price", "comparable_new_checked", "comparable_new_source", "comparable_new_url",
-        "comparable_new_dealer", "comparable_new_confidence",
-    ):
-        if field in payload and payload[field] not in (None, ""):
-            setattr(v, field, payload[field])
+    from .. import bulk_catalog as bc
+    old = bc.clean_reference(v.model_dump(),v)
+    incoming = bc.clean_reference(payload,v)
+    merged = bc.merge(old,incoming) or {}
+    for prefix, fields in bc.PRICE_FIELDS.items():
+        for field in fields:
+            if field in merged:
+                setattr(v,field,merged[field])
+            elif field in v.__class__.model_fields:
+                setattr(v,field,v.__class__.model_fields[field].get_default())
+    if incoming.get("latest_model_match") == "discontinued":
+        for field in bc.PRICE_FIELDS["latest_new_price"]:
+            setattr(v,field,v.__class__.model_fields[field].get_default())
+        v.latest_model_match="discontinued"
+        v.latest_model_year=incoming.get("latest_model_year")
+        v.comparable_new_price=None
+    if not bc.current_year_valid(v.latest_model_year,v.year) or v.latest_model_match=="discontinued" or old.get("latest_model_year")!=v.latest_model_year:
+        for field in v.__class__.model_fields:
+            if field.startswith("comparable_new_"):
+                setattr(v,field,v.__class__.model_fields[field].get_default())
+    if v.latest_model_match != "discontinued" and incoming.get("comparable_new_price") and incoming.get("latest_model_year")==v.latest_model_year:
+        from ..evidence import timestamp
+        if (not v.comparable_new_price or
+            (bc.PRICE_RANK.get(incoming.get("comparable_new_confidence","unknown"),0)>=bc.PRICE_RANK.get(v.comparable_new_confidence,0)
+             and timestamp(incoming.get("comparable_new_checked"))>=timestamp(v.comparable_new_checked))):
+            for field in v.__class__.model_fields:
+                if field.startswith("comparable_new_") and field in incoming: setattr(v,field,incoming[field])
     return v

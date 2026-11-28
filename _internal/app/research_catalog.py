@@ -325,7 +325,7 @@ class VehicleCatalog:
         store.set_setting("vehicle_catalog_seed_version", 3)
 
     def get(self, v: VehicleListing) -> dict | None:
-        payload=bulk_catalog.merge(self._legacy_get(v), bulk_catalog.lookup(v))
+        payload=bulk_catalog.merge(bulk_catalog.clean_reference(self._legacy_get(v),v), bulk_catalog.lookup(v))
         make,model,_=normalize_model_trim(v.make,v.model,v.trim)
         discontinued,end=is_known_discontinued(make,model,date.today().year)
         if discontinued:
@@ -338,19 +338,8 @@ class VehicleCatalog:
     def _legacy_get(self, v: VehicleListing) -> dict | None:
         bundled = bundled_lookup(v)
         if bundled:
-            # A previously verified exact trim can refine a starting-price reference,
-            # but cannot replace a newer bundled model year with an older one.
-            stored = store.get_vehicle_reference(catalog_key(v)) or {}
-            for prefix, value in (("original_msrp", "original_msrp"), ("latest_new_price", "latest_new_price")):
-                if stored.get(value) and (not bundled.get(value) or (
-                    bundled.get(prefix+"_confidence") == "model_base" and stored.get(prefix+"_confidence") == "verified"
-                    and (prefix == "original_msrp" or (stored.get("latest_model_year") or 0) >= (bundled.get("latest_model_year") or 0)))):
-                    for k in (value, prefix+"_source", prefix+"_source_url", prefix+"_confidence"):
-                        if k in stored: bundled[k] = stored[k]
-                    if prefix == "latest_new_price":
-                        for k in ("latest_model_year", "latest_model_trim", "latest_model_match"):
-                            if k in stored: bundled[k] = stored[k]
-            return bundled
+            stored = bulk_catalog.clean_reference(store.get_vehicle_reference(catalog_key(v)),v)
+            return bulk_catalog.merge(bundled,stored)
         exact = store.get_vehicle_reference(catalog_key(v))
         if exact and (exact.get("original_msrp") or exact.get("latest_new_price")):
             payload=dict(exact); payload["catalog_match"]="configuration_key"; return payload
@@ -399,6 +388,9 @@ class VehicleCatalog:
             "research_note": payload.get("research_note", ""),
         }
         if stable["original_msrp"] or stable["latest_new_price"]:
+            previous=bulk_catalog.clean_reference(store.get_vehicle_reference(catalog_key(v)),v)
+            stable=bulk_catalog.merge(previous,bulk_catalog.clean_reference(stable,v)) or {}
+            stable.update(year=v.year,make=v.make,model=v.model,trim=v.trim,status=payload.get("status","partial"),evidence=payload.get("evidence",[]),research_note=payload.get("research_note",""))
             store.set_vehicle_reference(catalog_key(v), stable)
             # Also save the normalized trim-level key so listings that express the same
             # trim with different engine/drivetrain text reuse the same reference.

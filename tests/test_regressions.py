@@ -303,3 +303,52 @@ def test_find_excludes_poor_deal_but_keeps_candidate_for_research(catalog):
     results=CarScoutApp._score_and_sort(app,candidates,SearchFilters())
     assert [v.id for v,b in results]==["good"]
     assert len(candidates)==2
+
+
+def test_ranger_raptor_is_separate(catalog):
+    from app.vehicle_identity import normalize_model_trim
+    assert split_vehicle_title("2023 Ford Ranger Raptor")== (2023,"Ford","Ranger Raptor","")
+    assert normalize_model_trim("Ford","Ranger Raptor","Ranger Raptor")==("Ford","Ranger Raptor","")
+    standard=bc.record(YEAR,"Ford","Ranger","XL","RWD",33350,"Ford","https://www.ford.com/","ice")
+    raptor=bc.record(YEAR,"Ford","Ranger Raptor","Ranger Raptor","4WD",57070,"Ford","https://www.ford.com/","ice")
+    bc.replace_source("Ford",[standard,raptor])
+    assert bc.lookup(car(make="Ford",model="Ranger",trim="",drivetrain=""))["latest_new_price"]==33350
+    assert bc.lookup(car(make="Ford",model="Ranger Raptor",trim="",drivetrain="4WD"))["latest_new_price"]==57070
+
+def test_price_reference_components_preserve_verified():
+    from app.providers.price_reference import apply_reference
+    v=car(original_msrp=25000,original_msrp_confidence="verified",original_msrp_source="manufacturer",latest_new_price=26000,latest_new_price_confidence="verified",latest_model_year=YEAR,latest_model_match="close")
+    apply_reference(v,dict(original_msrp=20000,original_msrp_confidence="model_base",latest_new_price=20000,latest_new_price_confidence="model_base",latest_model_year=YEAR+1,latest_model_match="approximate"))
+    assert (v.original_msrp,v.original_msrp_source,v.latest_new_price,v.latest_model_year)==(25000,"manufacturer",26000,YEAR)
+    apply_reference(v,dict(latest_new_price=28000,latest_new_price_confidence="verified",latest_model_year=YEAR+1,latest_model_match="close"))
+    assert v.latest_new_price==28000
+
+def test_stale_and_raptor_cached_reference_cleared():
+    from app.providers.price_reference import apply_reference
+    v=car(make="Ford",model="Ranger",trim="",latest_new_price=57070,latest_model_trim="Ranger Raptor",latest_new_price_confidence="model_base",latest_model_year=YEAR,latest_model_match="approximate")
+    apply_reference(v,{})
+    assert v.latest_new_price is None
+    v.latest_new_price=35000;v.latest_model_year=YEAR-2
+    apply_reference(v,{})
+    assert v.latest_new_price is None
+
+def test_latest_matching_trim_preferred_to_newer_base(catalog):
+    bc.replace_source("test",[row(year=YEAR,price=25000),row(trim="Sport",year=YEAR+1,price=27000)])
+    result=bc.lookup(car())
+    assert result["latest_model_year"]==YEAR and result["latest_new_price"]==25000
+
+def test_discount_floor_and_value_labels():
+    from app.scoring import required_used_discount,deal_value_label
+    v=car(mileage=30767,price=23120,latest_new_price=23325,latest_new_price_confidence="verified",latest_model_year=YEAR,latest_model_match="close")
+    assert required_used_discount(v)>.20
+    assert score(v,SearchFilters()).excluded
+    good=v.model_copy(update={"price":15000})
+    assert not score(good,SearchFilters()).excluded
+    assert deal_value_label(good,score(good,SearchFilters())) in {"Good","Excellent"}
+    unknown=car()
+    assert deal_value_label(unknown,score(unknown,SearchFilters()))=="Unverified"
+
+def test_historical_hrv_and_k5():
+    from app.bundled_prices import lookup
+    assert lookup(car(year=2024,model="HR-V",trim="Sport",drivetrain="AWD"))["original_msrp"]==27150
+    assert lookup(car(year=2025,make="Kia",model="K5",trim="GT-Line",drivetrain="AWD"))["original_msrp"]==29590

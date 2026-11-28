@@ -326,7 +326,7 @@ class TrueCarProvider(ListingProvider):
                 state = m.group(3).upper()
             # Avoid treating navigation/feature text as a dealer name when marketplace
             # markup changes and the card container grows too far upward.
-            bad_dealer_tokens = ("navigation", "premium seat", "premium wheels", "remote engine", "bluetooth", "camera", "climate control")
+            bad_dealer_tokens = ("navigation", "premium seat", "premium wheels", "remote engine", "bluetooth", "camera", "climate control", "liftgate", "sunroof", "moonroof", "heated seat", "blind spot", "cruise control", "keyless", "parking sensor", "leather seat", "apple carplay", "android auto")
             if len(dealer) > 70 or any(token in dealer.lower() for token in bad_dealer_tokens):
                 dealer = ""
 

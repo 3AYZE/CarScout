@@ -13,13 +13,13 @@ MODEL_FAMILIES: dict[str, tuple[str, ...]] = {
         "Sienna", "Crown", "bZ4X", "GR86", "Supra", "Sequoia", "Venza", "Mirai",
     ),
     "Lexus": ("RX", "RZ", "NX", "UX", "ES", "IS", "LS", "GX", "LX", "LC", "RC"),
-    "Honda": ("CR-V", "HR-V", "Civic Hatchback", "Civic", "Accord", "Pilot", "Passport", "Ridgeline", "Prologue", "Odyssey"),
+    "Honda": ("Civic Type R", "Civic Si", "CR-V", "HR-V", "Civic Hatchback", "Civic", "Accord", "Pilot", "Passport", "Ridgeline", "Prologue", "Odyssey"),
     "Acura": ("Integra", "TLX", "RDX", "MDX", "ZDX"),
-    "BMW": ("2 Series", "3 Series", "4 Series", "5 Series", "7 Series", "8 Series", "X1", "X2", "X3", "X4", "X5", "X6", "X7", "XM", "Z4", "i4", "i5", "i7", "iX"),
+    "BMW": ("M2", "M3", "M4", "M5", "M8", "2 Series", "3 Series", "4 Series", "5 Series", "7 Series", "8 Series", "X1", "X2", "X3", "X4", "X5", "X6", "X7", "XM", "Z4", "i4", "i5", "i7", "iX"),
     "Mercedes-Benz": ("A-Class", "C-Class", "E-Class", "S-Class", "CLA", "CLS", "GLA", "GLB", "GLC", "GLE", "GLS", "EQB", "EQE", "EQS", "AMG GT"),
     "Audi": ("Q4 e-tron", "e-tron GT", "A3", "A4", "A5", "A6", "A7", "A8", "Q3", "Q5", "Q7", "Q8", "e-tron"),
     "Volkswagen": ("Atlas Cross Sport", "Golf GTI", "Golf R", "ID. Buzz", "ID.4", "Jetta GLI", "Jetta", "Golf", "Taos", "Tiguan", "Atlas", "Arteon"),
-    "Ford": ("Mustang Mach-E", "Bronco Sport", "F-150 Lightning", "F-150", "Super Duty", "Escape", "Edge", "Explorer", "Expedition", "Bronco", "Mustang", "Maverick", "Ranger"),
+    "Ford": ("Ranger Raptor", "Bronco Raptor", "F-150 Raptor", "Mustang Mach-E", "Bronco Sport", "F-150 Lightning", "F-150", "Super Duty", "Escape", "Edge", "Explorer", "Expedition", "Bronco", "Mustang", "Maverick", "Ranger"),
     "Chevrolet": ("Silverado 1500", "Silverado 2500HD", "Silverado 3500HD", "Silverado EV", "Bolt EUV", "Bolt EV", "Trailblazer", "Equinox", "Traverse", "Suburban", "Colorado", "Corvette", "Camaro", "Malibu", "Trax", "Blazer", "Tahoe", "Spark"),
     "Cadillac": ("CT4", "CT5", "XT4", "XT5", "XT6", "Escalade", "Lyriq", "Optiq", "Celestiq"),
     "Buick": ("Encore GX", "Envista", "Envision", "Enclave"),
@@ -124,6 +124,8 @@ def normalize_model_trim(make: str, model: str, trim: str = "") -> tuple[str, st
     Toyota + model="Corolla Hatchback" + trim="SE".
     """
     cmake = canonical_make(make)
+    if _norm(trim) == _norm(model):
+        trim = ""
     combined = " ".join(x for x in [model, trim] if (x or "").strip()).strip()
     if cmake=="Honda":
         combined=re.sub(r"^Civic\s+Sedan\b", "Civic", combined, flags=re.I)
@@ -182,3 +184,17 @@ def is_known_discontinued(make: str, model: str, current_year: int) -> tuple[boo
     key = (_norm(make), _norm(model))
     end = DISCONTINUED_MODEL_END_YEAR.get(key)
     return (bool(end and end < current_year), end)
+
+
+def reference_variant_compatible(make, model, trim, reference_label):
+    cm, family, _ = normalize_model_trim(make, model, trim)
+    label = _norm(reference_label)
+    special = {"Ford": ("Ranger Raptor", "Bronco Raptor", "F-150 Raptor"),
+               "Honda": ("Civic Type R", "Civic Si"),
+               "BMW": ("M2", "M3", "M4", "M5", "M8")}.get(cm, ())
+    for variant in special:
+        if re.search(r"\b" + re.escape(_norm(variant)) + r"\b", label) and _norm(family) != _norm(variant):
+            return False
+    if cm == "Ford" and re.search(r"\braptor\b", label) and not _norm(family).endswith("raptor"):
+        return False
+    return True

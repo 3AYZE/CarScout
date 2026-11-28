@@ -23,7 +23,7 @@ from app.research_catalog import catalog_key, market_key
 from app.bundled_prices import TABLES, BASE_ONLY
 from app.vehicle_identity import normalize_model_trim, is_known_discontinued, MODEL_FAMILIES
 from app.evidence import merge, market_estimates, fresh, new_price_fresh
-from app.scoring import score, CURRENT_YEAR
+from app.scoring import score, CURRENT_YEAR, deal_value_label, comparable_reference
 from app import store, bulk_catalog, updater
 from app.build_info import VERSION, BUILD
 
@@ -309,7 +309,7 @@ class ResultsTable(ttk.Frame):
     details are lazy-loaded in the selected-car panel, which avoids the old redraw lag.
     """
 
-    COLUMNS = ("vehicle", "price", "original_msrp", "latest_new", "mileage", "verdict", "dealer", "sources")
+    COLUMNS = ("vehicle", "price", "original_msrp", "latest_new", "mileage", "verdict")
 
     def __init__(self, parent, app: "CarScoutApp"):
         super().__init__(parent, style="Card.TFrame")
@@ -336,23 +336,23 @@ class ResultsTable(ttk.Frame):
             "original_msrp": "Original MSRP",
             "latest_new": "New MSRP",
             "mileage": "Mileage",
-            "verdict": "Verdict",
+            "verdict": "Value",
             "dealer": "Dealer",
             "sources": "Sources",
         }
         widths = {
-            "vehicle": 185,
+            "vehicle": 220,
             "price": 78,
             "original_msrp": 115,
             "latest_new": 115,
             "mileage": 82,
-            "verdict": 125,
+            "verdict": 90,
             "dealer": 120,
             "sources": 95,
         }
         for col in self.COLUMNS:
             self.tree.heading(col, text=headings[col])
-            self.tree.column(col, width=widths[col], minwidth=70, anchor="w", stretch=(col in {"vehicle", "dealer"}))
+            self.tree.column(col, width=widths[col], minwidth=70, anchor="w", stretch=(col == "vehicle"))
 
         self.tree.tag_configure("good", foreground=GOOD)
         self.tree.tag_configure("warn", foreground=WARN)
@@ -383,16 +383,14 @@ class ResultsTable(ttk.Frame):
         self._key_to_iid[self.app._vehicle_key(v)] = iid
         title = f"{v.year} {v.make} {v.model} {v.trim}".strip()
         recommendation = b.recommendation
-        tag = "good" if recommendation in {"STRONG BUY", "BUY"} else "danger" if recommendation in {"AVOID", "EXCLUDED", "BUY NEW INSTEAD", "POOR VALUE", "HISTORY CONFLICT"} else "warn"
+        tag = "neutral"
         values = (
             title,
             money(v.price),
             self._original_price_text(v),
             self._latest_price_text(v),
             f"{number(v.mileage)} mi",
-            f"{recommendation}  {b.purchase_score:.0f}",
-            state_text(v.dealer),
-            listing_source_text(v),
+            deal_value_label(v,b),
         )
         self.tree.insert("", "end", iid=iid, values=values, tags=(tag,))
 
@@ -403,12 +401,11 @@ class ResultsTable(ttk.Frame):
             return
         self._row_map[iid] = (v, b)
         recommendation = b.recommendation
-        tag = "good" if recommendation in {"STRONG BUY", "BUY"} else "danger" if recommendation in {"AVOID", "EXCLUDED", "BUY NEW INSTEAD", "POOR VALUE", "HISTORY CONFLICT"} else "warn"
+        tag = "neutral"
         title = f"{v.year} {v.make} {v.model} {v.trim}".strip()
         self.tree.item(iid, values=(
             title, money(v.price), self._original_price_text(v), self._latest_price_text(v),
-            f"{number(v.mileage)} mi", f"{recommendation}  {b.purchase_score:.0f}",
-            state_text(v.dealer), listing_source_text(v),
+            f"{number(v.mileage)} mi", deal_value_label(v,b),
         ), tags=(tag,))
         if iid in self.tree.selection() and hasattr(self.app, "selection_panel"):
             self.app.selection_panel.set_vehicle(v, b)
@@ -572,9 +569,9 @@ class SelectionPanel(ttk.Frame):
         subtitle = " • ".join(x for x in [v.engine, v.drivetrain, v.transmission] if x) or (v.dealer or "Vehicle listing")
         self.sub_var.set(subtitle)
         self.photo.load(v.image_url)
-        owners = "? owners" if v.owners is None else f"{v.owners} owner" + ("" if v.owners == 1 else "s")
-        accidents = "accidents ?" if v.accidents is None else ("No reported accidents" if v.accidents == 0 else f"{v.accidents} reported accident(s)")
-        title = "Title unknown" if v.title_status == "unknown" else f"{state_text(v.title_status).title()} title"
+        owners = "Owners: -" if v.owners is None else f"{v.owners} owner" + ("" if v.owners == 1 else "s")
+        accidents = "Accidents: -" if v.accidents is None else ("No reported accidents" if v.accidents == 0 else f"{v.accidents} reported accident(s)")
+        title = "Title: -" if v.title_status == "unknown" else f"{state_text(v.title_status).title()} title"
         self.meta_var.set(f"{number(v.mileage)} mi  •  {title}  •  {owners}  •  {accidents}")
         self.used_var.set(money(v.price))
         self.original_var.set(self.app.price_reference_text(v, "original", compact=False))
@@ -592,7 +589,7 @@ class SelectionPanel(ttk.Frame):
                 self.savings_var.set(f"Used costs {money(abs(savings))} more")
         else:
             state = self.app.price_reference_state(v)
-            self.savings_var.set("Researching…" if state == "resolving" else "Exact comparison unavailable")
+            self.savings_var.set("-")
         self.verdict_var.set(f"{b.recommendation}  •  {b.purchase_score:.0f}/100")
         self.verdict_label.configure(foreground=rec_color(b.recommendation))
         if "USED_TOO_CLOSE_TO_NEW" in b.reason_codes:
@@ -606,7 +603,7 @@ class SelectionPanel(ttk.Frame):
         else:
             reason = "Open details for the full score explanation."
         self.reason_var.set(reason)
-        service = "?" if v.service_records is None else str(v.service_records)
+        service = state_text(v.service_records)
         self.history_var.set(f"Owners: {state_text(v.owners)}\nAccidents: {state_text(v.accidents)}\nTitle: {state_text(v.title_status).title()}\nService records: {service}")
         self.sources_var.set(f"Sources: {listing_source_text(v)}")
         self.details_btn.configure(state="normal")
@@ -663,6 +660,7 @@ class CarScoutApp(tk.Tk):
         self._price_ref_state: dict[str, str] = {}
         self._price_browser_attempted: set[str] = set()
         self._price_job_seq = 0
+        self._auto_price_budget = 0
         self._price_rerank_after_id = None
         self._restore_scroll_after_id = None
         self.imported: list[VehicleListing] = []
@@ -846,7 +844,7 @@ class CarScoutApp(tk.Tk):
                 total = sum(bulk_catalog.stats().values())
                 text = f"Pricing catalog: {total:,} available MSRP rows · {successes} sources updated"
                 if errors: text += f" · {len(errors)} unavailable (existing data retained)"
-                if errors: text += " · " + errors[0][:180]
+                # Full errors remain in the catalog update log.
                 report = {"checked_at": time.strftime("%Y-%m-%d %H:%M:%S"), "counts": bulk_catalog.stats(), "sources_updated": successes, "errors": errors}
                 report_path = Path(store.DB).parent / "catalog_update_log.json"
                 report_path.parent.mkdir(parents=True, exist_ok=True)
@@ -984,9 +982,20 @@ class CarScoutApp(tk.Tk):
                 self._price_ref_state.pop(key, None)
 
     def _schedule_price_references(self, *, searching: bool = False):
-        # All rows are joined against the offline catalog before scoring.
-        # Network research runs only on explicit request.
-        return
+        if searching or self._closing or self.ready_state or self.search_cancel.is_set() or not self._auto_price_budget or self._price_ref_inflight:
+            return
+        for v,b in self.current_results[:24]:
+            key=reference_key(v)
+            if b.excluded or self._price_ref_state.get(key) in {"resolving","resolved","partial","unavailable"}:
+                continue
+            if not self.price_engine.can_schedule(v):
+                continue
+            self._auto_price_budget-=1
+            self._price_job_seq+=1
+            self._price_ref_inflight.add(key)
+            self._price_ref_state[key]="resolving"
+            self._price_jobs.put((20,self._price_job_seq,key,v.model_dump()))
+            break
 
     def _price_reference_worker(self):
         while not self._closing:
@@ -1065,6 +1074,8 @@ class CarScoutApp(tk.Tk):
                 self._price_rerank_after_id = self.after(1200, self._rerank_after_price_references)
             except tk.TclError:
                 self._price_rerank_after_id = None
+        if self.active_page == "find":
+            self._schedule_price_references(searching=self.search_in_progress)
 
     def _rerank_after_price_references(self):
         self._price_rerank_after_id = None
@@ -1524,8 +1535,7 @@ class CarScoutApp(tk.Tk):
             key = reference_key(v)
             if key not in refs:
                 refs[key] = self.price_engine.catalog.get(v)
-            if refs[key]:
-                apply_reference(v, refs[key])
+            apply_reference(v, refs[key] or {})
             discontinued, _ = is_known_discontinued(v.make, v.model, CURRENT_YEAR)
             if discontinued:
                 v.latest_model_match = "discontinued"
@@ -1545,21 +1555,22 @@ class CarScoutApp(tk.Tk):
         def value_evidence(v):
             # A current/new-equivalent comparison is the strongest evidence. Original MSRP
             # alone is useful, but it cannot prove the used car beats buying new today.
-            if v.comparable_new_price is not None: return 3
-            if v.latest_new_price is not None: return 2
-            if v.original_msrp is not None or v.local_market_value is not None: return 1
+            reference,confidence=comparable_reference(v)
+            if reference and confidence=="verified": return 3
+            if reference or (v.local_market_value and v.market_sample_count>=3): return 2
+            if v.original_msrp and v.original_msrp_confidence=="verified": return 1
             return 0
 
         def sort_key(item):
             v, b = item
             evidence = value_evidence(v)
             rec = recommendation_priority.get(b.recommendation, 0)
-            if f.rank_by == "best_overall": return (rec, evidence, b.purchase_score)
-            if f.rank_by == "best_value": return (rec, evidence, b.categories.get("Value", 0), b.purchase_score)
-            if f.rank_by == "most_reliable": return (rec, b.categories.get("Reliability", 0), evidence)
-            if f.rank_by == "lowest_cost": return (rec, b.categories.get("Ownership cost", 0), evidence)
-            if f.rank_by == "best_mpg": return (rec, v.mpg_combined or 0, evidence)
-            return (rec, evidence, b.personal_match_score)
+            if f.rank_by == "best_overall": return (evidence, rec, b.purchase_score)
+            if f.rank_by == "best_value": return (evidence, rec, b.categories.get("Value", 0), b.purchase_score)
+            if f.rank_by == "most_reliable": return (evidence, rec, b.categories.get("Reliability", 0))
+            if f.rank_by == "lowest_cost": return (evidence, rec, b.categories.get("Ownership cost", 0))
+            if f.rank_by == "best_mpg": return (evidence, rec, v.mpg_combined or 0)
+            return (evidence, rec, b.personal_match_score)
         scored.sort(key=sort_key, reverse=True)
 
         # Broad searches should offer choices rather than 30 nearly identical Camrys or
@@ -1576,14 +1587,14 @@ class CarScoutApp(tk.Tk):
                 # from filling the entire first screen with Toyota-family results while
                 # still preserving every Toyota in the full result set.
                 g = v.make.strip().lower() or "unknown"
-                g = (recommendation_priority.get(_b.recommendation, 0), g)
+                g = ((value_evidence(v), recommendation_priority.get(_b.recommendation, 0)), g)
                 if g not in groups:
                     groups[g] = []; group_order.append(g)
                 groups[g].append(item)
             diversified=[]
             while len(diversified) < head_target:
                 progressed=False
-                tier = max((g[0] for g in group_order if groups[g]), default=-1)
+                tier = max((g[0] for g in group_order if groups[g]), default=(-1,-1))
                 for g in group_order:
                     if g[0] == tier and groups[g] and len(diversified) < head_target:
                         diversified.append(groups[g].pop(0)); progressed=True
@@ -1702,6 +1713,7 @@ class CarScoutApp(tk.Tk):
         if not self.search_in_progress:
             return
         self.search_cancel.set()
+        self._auto_price_budget = 0
         self.search_in_progress = False
         if hasattr(self, "search_button"):
             self.search_button.configure(text="Search", state="normal")
@@ -1724,6 +1736,7 @@ class CarScoutApp(tk.Tk):
         self._capture_find_state()
         self._persist_find_state()
         self.last_search_filters = f
+        self._auto_price_budget = 6
         self._start_catalog_sync()
         self._clear_pending_price_reference_jobs()
         # A previous network outage must not make MSRP/New Equivalent permanently
@@ -2320,7 +2333,7 @@ class CarScoutApp(tk.Tk):
         for k, val in pairs:
             row = ttk.Frame(parent, style="Top.TFrame"); row.pack(fill="x", pady=2)
             ttk.Label(row, text=str(k), background=SURFACE, foreground=MUTED, width=28).pack(side="left")
-            ttk.Label(row, text=str(val), background=SURFACE, foreground=TEXT).pack(side="left")
+            ttk.Label(row, text=state_text(val), background=SURFACE, foreground=TEXT).pack(side="left")
 
     # ---------------- Saved ----------------
     def show_saved(self):

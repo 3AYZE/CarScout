@@ -9,7 +9,7 @@ from pathlib import Path
 from urllib.parse import urlparse
 import requests
 from . import store
-from .vehicle_identity import normalize_model_trim, is_known_discontinued
+from .vehicle_identity import normalize_model_trim, is_known_discontinued, reference_variant_compatible
 
 CSV_URL = 'https://trimslate.com/data/export'
 CSV_CREDIT = 'Trimslate (https://trimslate.com/data), CC BY 4.0 attribution'
@@ -245,28 +245,57 @@ def lookup(v):
         out.update(original_msrp=r[5],original_msrp_source=r[6],original_msrp_source_url=r[7],original_msrp_confidence=conf)
     if not is_known_discontinued(m,n,date.today().year)[0]:
         years=sorted((y for y in rows if max(v.year,date.today().year-1)<=y<=date.today().year+1),reverse=True)
+        choices=[]
         for y in years:
             r,conf=_choose(rows[y],t,v.drivetrain,n,v.engine)
-            if r:
-                out.update(latest_new_price=r[5],latest_model_year=y,latest_model_trim=f'{r[2]} {r[3]}'.strip(),latest_new_price_source=r[6],latest_new_price_source_url=r[7],latest_new_price_confidence=conf,latest_model_match='close' if conf=='close' else 'approximate')
-                break
+            if r: choices.append((conf=='close',y,r,conf))
+        if choices:
+            _,y,r,conf=max(choices,key=lambda x:(x[0],x[1]))
+            out.update(latest_new_price=r[5],latest_model_year=y,latest_model_trim=f'{r[2]} {r[3]}'.strip(),latest_new_price_source=r[6],latest_new_price_source_url=r[7],latest_new_price_confidence=conf,latest_model_match='close' if conf=='close' else 'approximate')
     if out: out.update(catalog_match='bulk_import',status='bundled')
     return out
 
+PRICE_RANK={'verified':3,'close':2,'model_base':1,'unknown':0}
+PRICE_FIELDS={
+    'original_msrp':('original_msrp','original_msrp_confidence','original_msrp_source','original_msrp_source_url'),
+    'latest_new_price':('latest_new_price','latest_new_price_confidence','latest_new_price_source','latest_new_price_source_url','latest_model_year','latest_model_trim','latest_model_match'),
+}
+def current_year_valid(year, vehicle_year=0):
+    return type(year) is int and max(vehicle_year,date.today().year-1)<=year<=date.today().year+1
+
+def clean_reference(payload,v):
+    out=dict(payload or {})
+    if out.get('original_msrp') is not None and not price(out['original_msrp']):
+        for k in PRICE_FIELDS['original_msrp']: out.pop(k,None)
+    if out.get('latest_new_price') and (not price(out['latest_new_price'])
+        or not current_year_valid(out.get('latest_model_year'),v.year)
+        or out.get('latest_model_match')=='discontinued'
+        or not reference_variant_compatible(v.make,v.model,v.trim,out.get('latest_model_trim',''))):
+        lifecycle=out.get('latest_model_match')=='discontinued'
+        for k in PRICE_FIELDS['latest_new_price']:
+            if not lifecycle or k not in ('latest_model_year','latest_model_match'): out.pop(k,None)
+        for k in list(out):
+            if k.startswith('comparable_new_'): out.pop(k,None)
+    return out
+
 def merge(primary, extra):
-    out=dict(primary or {}); ranks={'verified':3,'close':2,'model_base':1,'unknown':0}
-    for p in ('original_msrp','latest_new_price'):
-        if not extra.get(p): continue
-        old=ranks.get(out.get(p+'_confidence','unknown'),0); new=ranks.get(extra.get(p+'_confidence','unknown'),0)
-        # A newer model-base/approximate reference must not displace a verified comparable trim.
-        if p=='latest_new_price' and out.get('latest_model_match')=='discontinued': continue
-        if out.get(p) and (new<old or (p=='latest_new_price' and (extra.get('latest_model_year') or 0)<(out.get('latest_model_year') or 0)) or (new==old and (p!='latest_new_price' or (extra.get('latest_model_year') or 0)<=(out.get('latest_model_year') or 0)))): continue
-        for k in (p,p+'_confidence',p+'_source',p+'_source_url'):
-            if k in extra: out[k]=extra[k]
+    out=dict(primary or {})
+    extra=extra or {}
+    for p,fields in PRICE_FIELDS.items():
+        if not price(extra.get(p)): continue
+        old=PRICE_RANK.get(out.get(p+'_confidence','unknown'),0)
+        new=PRICE_RANK.get(extra.get(p+'_confidence','unknown'),0)
         if p=='latest_new_price':
-            for k in ('latest_model_year','latest_model_trim','latest_model_match'):
-                if k in extra: out[k]=extra[k]
-        out['catalog_match']='bulk_import'
+            if out.get('latest_model_match')=='discontinued': continue
+            if not current_year_valid(extra.get('latest_model_year')): continue
+            old_valid=current_year_valid(out.get('latest_model_year'))
+            replace=not out.get(p) or not old_valid or (new>old) or (new==old and extra['latest_model_year']>(out.get('latest_model_year') or 0))
+        else:
+            replace=not out.get(p) or new>old
+        if not replace: continue
+        for k in fields:
+            out.pop(k,None)
+            if k in extra: out[k]=extra[k]
     return out or None
 
 def download(url, cancel=lambda:False):
