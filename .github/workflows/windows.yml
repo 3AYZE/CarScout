@@ -85,23 +85,11 @@ jobs:
           $head = gh api "repos/$env:GITHUB_REPOSITORY/git/ref/heads/codex/catalog-reliability-v024" --jq ".object.sha"
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           if ($head.Trim() -ne $env:GITHUB_SHA) {
-            # A catalog-only push does not require another EXE. Publish this
-            # verified build only when all intervening tree changes are CSV data.
             git fetch --no-tags origin codex/catalog-reliability-v024
             if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
             $changed = @(git diff --name-only $env:GITHUB_SHA FETCH_HEAD)
             if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-            $code = @($changed | Where-Object { $_ -notmatch '^_internal/app/catalog_owned/[^/]+\.csv
-          gh release view rolling --repo $env:GITHUB_REPOSITORY 2>$null
-          if ($LASTEXITCODE -ne 0) {
-            gh release create rolling --repo $env:GITHUB_REPOSITORY --target $env:GITHUB_SHA --title "CarScout — Windows download" --notes "Permanent Windows download. The same executable and update manifest are replaced by verified builds. In the app, use Settings > Check for updates." --prerelease
-            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          }
-          gh release upload rolling dist/CarScout.exe --repo $env:GITHUB_REPOSITORY --clobber
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          gh release upload rolling dist/update.json --repo $env:GITHUB_REPOSITORY --clobber
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
- })
+            $code = @($changed | Where-Object { $_ -notmatch '^_internal/app/catalog_owned/[^/]+\.csv$' })
             if ($code.Count -gt 0) { Write-Host "Superseded code build; skipping rolling publication."; exit 0 }
           }
           gh release view rolling --repo $env:GITHUB_REPOSITORY 2>$null
