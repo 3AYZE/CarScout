@@ -25,7 +25,7 @@ from app.vehicle_identity import normalize_model_trim, is_known_discontinued, MO
 from app.vehicle_options import BODY_OPTIONS, CATEGORY_OPTIONS, FUEL_OPTIONS, DRIVE_OPTIONS, TRANSMISSION_OPTIONS, OPTION_FIELDS, body_style, fuel_type, drivetrain, transmission
 from app.evidence import merge, market_estimates, fresh, new_price_fresh
 from app.scoring import score, CURRENT_YEAR, deal_value_label, comparable_reference
-from app import store, bulk_catalog, updater
+from app import store, bulk_catalog, updater, owned_catalog
 from app.build_info import VERSION, BUILD
 
 APP_NAME = "CarScout Free"
@@ -42,6 +42,16 @@ GOOD = "#15803D"
 WARN = "#B45309"
 DANGER = "#B91C1C"
 UNKNOWN = "#6B7280"
+NAV_ACTIVE = "#E8F0FF"
+LIGHT = {k:globals()[k] for k in ("BG","SURFACE","SURFACE_ALT","TEXT","MUTED","BORDER","ACCENT","GOOD","WARN","DANGER","UNKNOWN","NAV_ACTIVE")}
+DARK = dict(zip(LIGHT, ("#10151D","#19222E","#222E3D","#E6EDF5","#A5B3C4","#374555","#75A7FF","#63D49B","#F5BD72","#FF8787","#A0AABC","#293D59")))
+
+def set_palette(theme):
+    palette=DARK if theme=="dark" else LIGHT
+    old={k:globals()[k] for k in palette}
+    globals().update(palette)
+    return {old[k].lower():palette[k] for k in palette}
+
 
 # Keep only a responsive working set in memory/UI. Search sources can discover more
 # inventory over repeated refreshes without CarScout ever rendering/enriching thousands
@@ -496,18 +506,18 @@ class SelectionPanel(ttk.Frame):
         self._section_title("Used vs Latest Model")
         compare = ttk.Frame(self, style="Top.TFrame")
         compare.pack(fill="x", pady=(0, 10))
-        self.used_var = tk.StringVar(value="—")
-        self.original_var = tk.StringVar(value="—")
-        self.latest_var = tk.StringVar(value="—")
-        self.new_listing_var = tk.StringVar(value="—")
-        self.savings_var = tk.StringVar(value="Not enough data")
+        self.used_var = tk.StringVar(value="-")
+        self.original_var = tk.StringVar(value="-")
+        self.latest_var = tk.StringVar(value="-")
+        self.new_listing_var = tk.StringVar(value="-")
+        self.savings_var = tk.StringVar(value="-")
         self._kv_row(compare, "Used price", self.used_var)
         self._kv_row(compare, "Original MSRP", self.original_var)
         self._kv_row(compare, "Latest model MSRP", self.latest_var)
         self._kv_row(compare, "Best nearby new", self.new_listing_var)
         self._kv_row(compare, "Price difference", self.savings_var, bold=True)
 
-        self.verdict_var = tk.StringVar(value="—")
+        self.verdict_var = tk.StringVar(value="-")
         self.reason_var = tk.StringVar(value="")
         verdict = ttk.Frame(self, style="Soft.TFrame", padding=10)
         verdict.pack(fill="x", pady=(0, 10))
@@ -545,8 +555,10 @@ class SelectionPanel(ttk.Frame):
     def _kv_row(self, parent, key, var, bold=False):
         row = ttk.Frame(parent, style="Top.TFrame")
         row.pack(fill="x", pady=2)
-        ttk.Label(row, text=key, background=SURFACE, foreground=MUTED, font=("Segoe UI", 8)).pack(side="left")
-        ttk.Label(row, textvariable=var, background=SURFACE, foreground=TEXT, font=("Segoe UI", 8, "bold" if bold else "normal")).pack(side="right")
+        row.columnconfigure(0, weight=1, uniform="price")
+        row.columnconfigure(1, weight=1, uniform="price")
+        ttk.Label(row, text=key, background=SURFACE, foreground=MUTED, font=("Segoe UI", 8),wraplength=115).grid(row=0,column=0,sticky="nw")
+        ttk.Label(row, textvariable=var, background=SURFACE, foreground=TEXT, font=("Segoe UI", 8, "bold" if bold else "normal"),wraplength=125,justify="right").grid(row=0,column=1,sticky="ne")
 
     def clear(self):
         self.vehicle = None; self.breakdown = None
@@ -554,8 +566,8 @@ class SelectionPanel(ttk.Frame):
         self.sub_var.set("Choose a result to preview the deal.")
         self.photo.load("")
         self.meta_var.set("")
-        self.used_var.set("—"); self.original_var.set("—"); self.latest_var.set("—"); self.new_listing_var.set("—"); self.savings_var.set("Not enough data")
-        self.verdict_var.set("—"); self.reason_var.set("")
+        self.used_var.set("-"); self.original_var.set("-"); self.latest_var.set("-"); self.new_listing_var.set("-"); self.savings_var.set("-")
+        self.verdict_var.set("-"); self.reason_var.set("")
         self.history_var.set("History data appears here.")
         self.sources_var.set("Sources: —")
         for b in (self.details_btn, self.save_btn, self.compare_btn, self.deal_btn, self.research_btn, self.log_btn):
@@ -576,9 +588,9 @@ class SelectionPanel(ttk.Frame):
         title = "Title: -" if v.title_status == "unknown" else f"{state_text(v.title_status).title()} title"
         self.meta_var.set(f"{number(v.mileage)} mi  •  {title}  •  {owners}  •  {accidents}")
         self.used_var.set(money(v.price))
-        self.original_var.set(self.app.price_reference_text(v, "original", compact=False))
-        self.latest_var.set(self.app.price_reference_text(v, "latest", compact=False))
-        self.new_listing_var.set(self.app.price_reference_text(v, "comparable", compact=False))
+        self.original_var.set(self.app.price_reference_text(v, "original", compact=True))
+        self.latest_var.set(self.app.price_reference_text(v, "latest", compact=True))
+        self.new_listing_var.set(self.app.price_reference_text(v, "comparable", compact=True))
         live_new = v.comparable_new_price if new_price_fresh(v) and v.comparable_new_confidence=="verified" else None
         new_reference = live_new or v.latest_new_price or (v.original_msrp if v.original_msrp and v.year >= CURRENT_YEAR else None)
         if new_reference and v.latest_model_match in {"exact", "close"} and (v.comparable_new_confidence if live_new else v.latest_new_price_confidence) in {"verified", "close"}:
@@ -592,7 +604,7 @@ class SelectionPanel(ttk.Frame):
         else:
             state = self.app.price_reference_state(v)
             self.savings_var.set("-")
-        self.verdict_var.set(f"{b.recommendation}  •  {b.purchase_score:.0f}/100")
+        self.verdict_var.set(f"{deal_value_label(v,b)} · {b.purchase_score:.0f}/100")
         self.verdict_label.configure(foreground=rec_color(b.recommendation))
         if "USED_TOO_CLOSE_TO_NEW" in b.reason_codes:
             reason = "Used price is too close to a comparable new-car reference for its mileage."
@@ -604,7 +616,7 @@ class SelectionPanel(ttk.Frame):
             reason = b.positives[0]
         else:
             reason = "Open details for the full score explanation."
-        self.reason_var.set(reason)
+        self.reason_var.set(reason if len(reason)<=125 else reason[:122]+"…")
         service = state_text(v.service_records)
         self.history_var.set(f"Owners: {state_text(v.owners)}\nAccidents: {state_text(v.accidents)}\nTitle: {state_text(v.title_status).title()}\nService records: {service}")
         self.sources_var.set(f"Sources: {listing_source_text(v)}")
@@ -655,6 +667,9 @@ class CarScoutApp(tk.Tk):
         self._update_status = tk.StringVar(value="Ready to check for updates.")
 
         store.init()
+        self.theme=store.get_setting("theme","light")
+        set_palette(self.theme)
+        self.configure(bg=BG)
         self.provider = LiveInventoryProvider()
         self.price_engine = PriceReferenceEngine()
         self._price_jobs: queue.PriorityQueue = queue.PriorityQueue()
@@ -695,6 +710,8 @@ class CarScoutApp(tk.Tk):
         self._catalog_cancel = threading.Event()
         self._catalog_last_refresh = 0.0
         initial_counts = bulk_catalog.stats()
+        try: initial_counts["CarScout owned"]=owned_catalog.stats()
+        except (OSError,ValueError,__import__("sqlite3").Error): pass
         self.catalog_status_var = tk.StringVar(value=f"Pricing data: {sum(initial_counts.values()):,} available MSRP rows" if initial_counts else "Pricing data: built-in catalog only · updates on first search")
         # Per-filter refresh cycle. Repeating the same search always rechecks page 1
         # for newly listed cars, then rotates through a different bounded page window.
@@ -817,7 +834,7 @@ class CarScoutApp(tk.Tk):
         except Exception:
             pass
 
-    def _start_catalog_sync(self, *, manual=False, csv_path=None):
+    def _start_catalog_sync(self, *, manual=False, csv_path=None, token=None):
         if self._catalog_sync_running:
             if manual: messagebox.showinfo("Pricing catalog", "A catalog update is already running in the background.")
             return
@@ -826,10 +843,12 @@ class CarScoutApp(tk.Tk):
             self._catalog_auto_attempted = True
             if time.time() - float(store.get_setting("bulk_catalog_auto_attempt", 0) or 0) < 43200: return
             store.set_setting("bulk_catalog_auto_attempt", time.time())
+        if token is None:
+            token=os.environ.get("CARSCOUT_GITHUB_TOKEN","")
         self._catalog_sync_running = True
         self._catalog_cancel = threading.Event()
         cancel = self._catalog_cancel
-        self.catalog_status_var.set("Updating free pricing catalog in background…")
+        self.catalog_status_var.set("Updating pricing catalog…")
         def work():
             def progress(text, changed):
                 if not cancel.is_set(): self._ui_events.put(("catalog_progress", text, changed))
@@ -842,8 +861,16 @@ class CarScoutApp(tk.Tk):
                     bulk_catalog.replace_source("Trimslate", rows)
                     successes, errors = 1, []
                 else:
-                    successes, errors = bulk_catalog.sync(progress, cancel.is_set, force=manual)
-                total = sum(bulk_catalog.stats().values())
+                    errors=[]; successes=0
+                    try:
+                        if owned_catalog.sync(token,cancel.is_set): successes+=1
+                    except updater.AccessRequired:
+                        if manual: errors.append("CarScout catalog: private repository; use authorized catalog access.")
+                    except Exception as exc: errors.append("CarScout catalog: "+str(exc)[:160])
+                    if manual and not cancel.is_set():
+                        n,errs=bulk_catalog.sync(progress,cancel.is_set,force=False)
+                        successes+=n; errors.extend(errs)
+                total = sum(bulk_catalog.stats().values()) + owned_catalog.stats()
                 text = f"Pricing catalog: {total:,} available MSRP rows · {successes} sources updated"
                 if errors: text += f" · {len(errors)} unavailable (existing data retained)"
                 # Full errors remain in the catalog update log.
@@ -855,6 +882,10 @@ class CarScoutApp(tk.Tk):
                 text = f"Pricing update failed: {str(e)[:220]} · previous data retained"
             if not cancel.is_set(): self._ui_events.put(("catalog_done", text))
         threading.Thread(target=work, name="CarScoutCatalogSync", daemon=True).start()
+
+    def _catalog_access(self):
+        token=simpledialog.askstring("Catalog access","Optional GitHub read-only Contents token (not saved).",show="*",parent=self)
+        if token: self._start_catalog_sync(manual=True,token=token.strip())
 
     def _import_catalog_csv(self):
         path = filedialog.askopenfilename(title="Import Trimslate MSRP CSV", filetypes=[("CSV files", "*.csv")])
@@ -1134,12 +1165,57 @@ class CarScoutApp(tk.Tk):
         style.configure("Primary.TButton", padding=(14, 8), background=ACCENT, foreground="white", borderwidth=0)
         style.map("Primary.TButton", background=[("active", "#1D4ED8")])
         style.configure("Nav.TButton", padding=(14, 10), background=SURFACE, foreground=TEXT, borderwidth=0)
-        style.configure("NavActive.TButton", padding=(14, 10), background="#E8F0FF", foreground=ACCENT, borderwidth=0)
+        style.configure("NavActive.TButton", padding=(14, 10), background=NAV_ACTIVE, foreground=ACCENT, borderwidth=0)
         style.configure("TButton", padding=(10, 7), font=("Segoe UI", 9))
         style.configure("TEntry", padding=7)
         style.configure("TCombobox", padding=6)
         style.configure("Treeview", rowheight=38, background=SURFACE, fieldbackground=SURFACE, foreground=TEXT, borderwidth=0)
-        style.configure("Treeview.Heading", font=("Segoe UI", 9, "bold"))
+        style.configure("Treeview.Heading", font=("Segoe UI", 9, "bold"),background=SURFACE_ALT,foreground=TEXT,relief="flat")
+        style.configure(".",background=SURFACE,foreground=TEXT,bordercolor=BORDER,lightcolor=SURFACE,darkcolor=SURFACE,troughcolor=BG,fieldbackground=SURFACE_ALT)
+        style.configure("TButton",background=SURFACE_ALT,foreground=TEXT)
+        style.configure("TCheckbutton",background=SURFACE,foreground=TEXT)
+        style.configure("TEntry",fieldbackground=SURFACE_ALT,foreground=TEXT,insertcolor=TEXT)
+        style.configure("TCombobox",fieldbackground=SURFACE_ALT,foreground=TEXT,arrowcolor=TEXT)
+        style.map("TCombobox",fieldbackground=[("readonly",SURFACE_ALT)],foreground=[("readonly",TEXT)],selectbackground=[("readonly",SURFACE_ALT)],selectforeground=[("readonly",TEXT)])
+        style.map("TButton",background=[("disabled",BG),("active",NAV_ACTIVE)],foreground=[("disabled",MUTED)])
+        style.map("Primary.TButton",background=[("disabled",SURFACE_ALT),("active","#1D4ED8")],foreground=[("disabled",MUTED),("!disabled","#FFFFFF" if self.theme=="light" else "#10151D")])
+        style.map("Treeview",background=[("selected",NAV_ACTIVE)],foreground=[("selected",TEXT)])
+        style.configure("Vertical.TScrollbar",background=SURFACE_ALT,troughcolor=BG,arrowcolor=TEXT)
+        self.option_add("*TCombobox*Listbox.background",SURFACE_ALT)
+        self.option_add("*TCombobox*Listbox.foreground",TEXT)
+        self.option_add("*TCombobox*Listbox.selectBackground",NAV_ACTIVE)
+        self.option_add("*TCombobox*Listbox.selectForeground",TEXT)
+        self.option_add("*Text.background",SURFACE)
+        self.option_add("*Text.foreground",TEXT)
+        self.option_add("*Text.insertBackground",TEXT)
+
+    def _change_theme(self,theme):
+        if theme not in ("light","dark") or theme==self.theme: return
+        self.theme=theme
+        store.set_setting("theme",theme)
+        mapping=set_palette(theme)
+        self._style()
+        def recolor(w):
+            for attr in ("background","foreground","highlightbackground","highlightcolor","insertbackground","selectbackground","selectforeground","disabledforeground"):
+                try:
+                    value=str(w.cget(attr)).lower()
+                    if value in mapping: w.configure(**{attr:mapping[value]})
+                except tk.TclError: pass
+            if isinstance(w,tk.Canvas):
+                for item in w.find_all():
+                    if w.type(item)=="text":
+                        value=str(w.itemcget(item,"fill")).lower()
+                        if value in mapping: w.itemconfigure(item,fill=mapping[value])
+            if isinstance(w,ttk.Treeview):
+                for tag in ("good","warn","danger","neutral"):
+                    try:
+                        value=str(w.tag_configure(tag,"foreground")).lower()
+                        if value in mapping: w.tag_configure(tag,foreground=mapping[value])
+                    except tk.TclError: pass
+            for child in w.winfo_children(): recolor(child)
+        recolor(self)
+        self.configure(bg=BG)
+
 
     def _shell(self):
         self.top = ttk.Frame(self, style="Top.TFrame", padding=(22, 12))
@@ -1311,9 +1387,9 @@ class CarScoutApp(tk.Tk):
         self._clear_body(); self._set_nav("find")
         outer = ttk.Frame(self.body, style="Bg.TFrame", padding=(18, 14, 18, 16))
         outer.pack(fill="both", expand=True)
-        outer.columnconfigure(0, weight=0)
+        outer.columnconfigure(0, weight=0, minsize=250)
         outer.columnconfigure(1, weight=1)
-        outer.columnconfigure(2, weight=0)
+        outer.columnconfigure(2, weight=0, minsize=320)
         outer.rowconfigure(1, weight=1)
 
         # Search bar spans the result and preview columns. The page intentionally avoids
@@ -1335,6 +1411,7 @@ class CarScoutApp(tk.Tk):
         sidebar.grid(row=0, column=0, rowspan=2, sticky="nsew")
         sidebar.configure(width=250)
         sidebar.grid_propagate(False)
+        sidebar.pack_propagate(False)
         sidebar.canvas.configure(width=230)
         filter_content = ttk.Frame(sidebar.inner, style="Top.TFrame", padding=(14, 12))
         filter_content.pack(fill="both", expand=True)
@@ -1380,10 +1457,14 @@ class CarScoutApp(tk.Tk):
         ttk.Button(self.compare_bar, text="Compare", style="Primary.TButton", command=self.show_compare).pack(side="right", padx=(0, 8))
 
         # Right: one selected-car panel. This replaces duplicated preview/action areas.
-        self.selection_panel = SelectionPanel(outer, self)
-        self.selection_panel.grid(row=1, column=2, sticky="nsew")
-        self.selection_panel.configure(width=292)
-        self.selection_panel.grid_propagate(False)
+        # Fixed shell: content can grow vertically but cannot resize the table/window.
+        self.preview_host = ScrollFrame(outer, surface=True, border=True, width=320)
+        self.preview_host.grid(row=1, column=2, sticky="nsew")
+        self.preview_host.pack_propagate(False)
+        self.preview_host.grid_propagate(False)
+        self.preview_host.canvas.configure(width=300)
+        self.selection_panel = SelectionPanel(self.preview_host.inner, self)
+        self.selection_panel.pack(fill="x", expand=False)
 
         self._restore_find_state()
         self._install_filter_autosave()
@@ -2301,9 +2382,9 @@ class CarScoutApp(tk.Tk):
             ("Dealer", state_text(v.dealer)), ("Sources", listing_source_text(v)),
             ("Availability", state_text(v.availability_status)), ("Last checked", state_text(v.last_checked)),
             ("Listed", f"{v.listed_days} days" if v.listed_days is not None else "-"),
-            ("Original MSRP", self.price_reference_text(v, "original", compact=False)),
-            ("Latest model MSRP", self.price_reference_text(v, "latest", compact=False)),
-            ("Best nearby new", self.price_reference_text(v, "comparable", compact=False)),
+            ("Original MSRP", self.price_reference_text(v, "original", compact=True)),
+            ("Latest model MSRP", self.price_reference_text(v, "latest", compact=True)),
+            ("Best nearby new", self.price_reference_text(v, "comparable", compact=True)),
             ("Original MSRP source", state_text(v.original_msrp_source)),
             ("Latest MSRP source", state_text(v.latest_new_price_source)),
             ("Nearby new source", state_text(v.comparable_new_source)),
@@ -2369,7 +2450,7 @@ class CarScoutApp(tk.Tk):
         box = self._section_box(parent, "Powertrain")
         self._kv(box, [("Engine", state_text(v.engine)), ("Transmission", state_text(v.transmission)), ("Drivetrain", state_text(v.drivetrain)), ("Model reliability", f"{v.reliability:.1f}/10" if v.reliability is not None else "-")])
         box = self._section_box(parent, "Vehicle")
-        self._kv(box, [("VIN", state_text(v.vin)), ("Year", v.year), ("Make", v.make), ("Model", v.model), ("Trim", state_text(v.trim)), ("Original MSRP", self.price_reference_text(v, "original", compact=False)), ("Latest model MSRP", self.price_reference_text(v, "latest", compact=False))])
+        self._kv(box, [("VIN", state_text(v.vin)), ("Year", v.year), ("Make", v.make), ("Model", v.model), ("Trim", state_text(v.trim)), ("Original MSRP", self.price_reference_text(v, "original", compact=True)), ("Latest model MSRP", self.price_reference_text(v, "latest", compact=True))])
 
     def _kv(self, parent, pairs):
         for k, val in pairs:
@@ -2547,17 +2628,30 @@ class CarScoutApp(tk.Tk):
             style="Sub.TLabel",
         ).pack(anchor="w", pady=(4, 15))
 
+        appearance=ttk.Frame(outer,style="Card.TFrame",padding=18); appearance.pack(fill="x",pady=(0,12))
+        ttk.Label(appearance,text="Appearance",background=SURFACE,foreground=TEXT,font=("Segoe UI",12,"bold")).pack(anchor="w")
+        theme_var=tk.StringVar(value=self.theme.title())
+        theme_box=block_combo_wheel(ttk.Combobox(appearance,textvariable=theme_var,values=("Light","Dark"),state="readonly",width=12))
+        theme_box.pack(anchor="w",pady=(6,0))
+        theme_box.bind("<<ComboboxSelected>>",lambda _e:self._change_theme(theme_var.get().lower()))
+
         catalog_card = ttk.Frame(outer, style="Card.TFrame", padding=18); catalog_card.pack(fill="x", pady=(0, 12))
         ttk.Label(catalog_card, text="Vehicle pricing catalog", background=SURFACE, foreground=TEXT, font=("Segoe UI", 12, "bold")).pack(anchor="w")
         ttk.Label(catalog_card, textvariable=self.catalog_status_var, background=SURFACE, foreground=MUTED, wraplength=900).pack(anchor="w", pady=(5, 6))
-        ttk.Label(catalog_card, text="Free public MSRP datasets. Stored locally; updates do not block searching. Imported references are labeled as estimates or starting prices unless independently verified.", background=SURFACE, foreground=MUTED, wraplength=900).pack(anchor="w")
+        ttk.Label(catalog_card, text="CarScout-owned published MSRP snapshots and optional external references. Local SQLite lookup; catalog updates do not require a new EXE.", background=SURFACE, foreground=MUTED, wraplength=900).pack(anchor="w")
         buttons = ttk.Frame(catalog_card, style="Card.TFrame"); buttons.pack(anchor="w", pady=(8, 0))
         ttk.Button(buttons, text="Update pricing catalog", style="Primary.TButton", command=lambda: self._start_catalog_sync(manual=True)).pack(side="left")
         ttk.Button(buttons, text="Import CSV", command=self._import_catalog_csv).pack(side="left", padx=8)
-        ttk.Button(buttons, text="Download CSV", command=lambda: webbrowser.open("https://trimslate.com/data")).pack(side="left")
+        ttk.Button(buttons, text="Catalog access", command=self._catalog_access).pack(side="left")
         ttk.Button(buttons, text="Update log", command=self._show_catalog_update_log).pack(side="left", padx=8)
-        ttk.Label(catalog_card, text="Sources: Trimslate (CC BY 4.0 attribution) · Car Catalog by Jonathan Nadeau (MIT).", background=SURFACE, foreground=MUTED, wraplength=900).pack(anchor="w", pady=(8, 0))
+        ttk.Label(catalog_card, text="Sources: CarScout published-price catalog · Car Catalog by Jonathan Nadeau (MIT) · optional Trimslate import (CC BY 4.0).", background=SURFACE, foreground=MUTED, wraplength=900).pack(anchor="w", pady=(8, 0))
         ttk.Button(catalog_card, text="Car Catalog source ↗", command=lambda: webbrowser.open("https://github.com/nadeaujonny/car-catalog")).pack(anchor="w", pady=(4,0))
+
+        updates = ttk.Frame(outer, style="Card.TFrame", padding=18); updates.pack(fill="x", pady=(0, 12))
+        ttk.Label(updates, text="App updates", background=SURFACE, foreground=TEXT, font=("Segoe UI", 12, "bold")).pack(anchor="w")
+        ttk.Label(updates, text=f"Installed version: {APP_VERSION}. Updates are optional and preserve saved cars and settings.", background=SURFACE, foreground=MUTED, wraplength=900).pack(anchor="w", pady=(4, 8))
+        ttk.Button(updates, text="Check for updates", command=self._check_app_update).pack(anchor="w")
+        ttk.Label(updates, textvariable=self._update_status, background=SURFACE, foreground=MUTED).pack(anchor="w", pady=(6, 0))
 
         card = ttk.Frame(outer, style="Card.TFrame", padding=18); card.pack(fill="x")
         ttk.Label(card, text="Brand preference", background=SURFACE, foreground=TEXT, font=("Segoe UI", 12, "bold")).pack(anchor="w")
@@ -2592,12 +2686,6 @@ class CarScoutApp(tk.Tk):
             for var in vars_by_make.values(): var.set("neutral")
             use_var.set(False)
         ttk.Button(actions,text="Reset to neutral",command=reset_brands).pack(side="left",padx=8)
-
-        updates = ttk.Frame(outer, style="Card.TFrame", padding=18); updates.pack(fill="x", pady=(14, 0))
-        ttk.Label(updates, text="App updates", background=SURFACE, foreground=TEXT, font=("Segoe UI", 12, "bold")).pack(anchor="w")
-        ttk.Label(updates, text=f"Installed version: {APP_VERSION}. Updates are optional and preserve saved cars and settings.", background=SURFACE, foreground=MUTED, wraplength=900).pack(anchor="w", pady=(4, 8))
-        ttk.Button(updates, text="Check for updates", command=self._check_app_update).pack(anchor="w")
-        ttk.Label(updates, textvariable=self._update_status, background=SURFACE, foreground=MUTED).pack(anchor="w", pady=(6, 0))
 
         about = ttk.Frame(outer, style="Card.TFrame", padding=18); about.pack(fill="x", pady=(14, 20))
         ttk.Label(about, text="Desktop mode", background=SURFACE, foreground=TEXT, font=("Segoe UI", 12, "bold")).pack(anchor="w")

@@ -323,7 +323,7 @@ def sync(progress, cancel=lambda:False, force=False):
             progress(f'{name}: {n:,} usable MSRP rows',True)
         except Exception as e:
             errors.append(f'{name}: {str(e)[:180]}'); progress(errors[-1],False)
-    run('Trimslate',CSV_URL,parse_csv)
+    # Trimslate currently contains no MSRP; retain explicit manual import only.
     if not cancel():
         try:
             manifest=json.loads(download(REPO+'catalog/manifest.json',cancel))

@@ -53,7 +53,7 @@ BASE_ONLY = {
  (2027,'volkswagen','jetta'):(23995,'https://www.vw.com/en/models/jetta.html'),
 }
 INDEX={(y,norm(m),norm(n)):(url,rows) for y,m,n,url,rows in TABLES}
-def lookup(v):
+def _legacy_lookup(v):
     make,model,trim=normalize_model_trim(v.make,v.model,v.trim)
     family=(norm(make),norm(model))
     if 'hatchback' in norm(trim) and family==('kia','k4'): return {}
@@ -88,3 +88,11 @@ def lookup(v):
             out.update(max(choices,key=lambda c:(bulk_catalog.PRICE_RANK.get(c['latest_new_price_confidence'],0),c['latest_model_year'])))
     if out: out.update(catalog_match='bundled_2026_11_v22',status='bundled',verified_date='2026-11-27')
     return out
+
+def lookup(v):
+    from . import owned_catalog
+    try:
+        return owned_catalog.lookup(v)
+    except (OSError, ValueError, __import__("sqlite3").Error):
+        # Keep the known legacy tables if a disk/seed problem prevents indexing.
+        return _legacy_lookup(v)

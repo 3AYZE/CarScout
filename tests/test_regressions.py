@@ -422,3 +422,60 @@ def test_explicit_fuel_isolates_pricing_cache():
     from app.research_catalog import catalog_key,market_key
     a=car(fuel_type="Gasoline"); b=car(fuel_type="Hybrid")
     assert catalog_key(a)!=catalog_key(b) and market_key(a)!=market_key(b)
+
+
+def test_owned_catalog_seed_and_forester(catalog):
+    from app import owned_catalog as oc
+    from app.bundled_prices import lookup
+    assert oc.stats()>=150
+    for year,expected in [(2022,28895),(2023,29695),(2024,30295)]:
+        v=car(year=year,make="Subaru",model="Forester",trim="Premium",drivetrain="AWD")
+        r=lookup(v)
+        assert r["original_msrp"]==expected and r["original_msrp_confidence"]=="verified"
+        assert "subaru.com" in r["original_msrp_source_url"]
+    assert oc.db_path().exists()
+
+def test_owned_catalog_invalid_update_keeps_data(catalog):
+    from app import owned_catalog as oc
+    n=oc.stats()
+    with pytest.raises(ValueError): oc.install(b"bad")
+    assert oc.stats()==n
+    data=oc.SEED.read_bytes()
+    assert not oc.install(data)
+    with pytest.raises(ValueError): oc.install(data.replace(b"25895",b"25896"))
+    assert oc.stats()==n
+
+def test_owned_catalog_revision_update(catalog):
+    from app import owned_catalog as oc
+    import csv,io
+    n=oc.stats()
+    data=oc.SEED.read_bytes()
+    rows=list(csv.reader(io.StringIO(data.decode())))
+    for row in rows[1:]: row[0]="2"
+    out=io.StringIO();csv.writer(out).writerows(rows)
+    assert oc.install(out.getvalue().encode())
+    assert not oc.install(data)
+    assert oc.stats()==n
+
+def test_preview_layout_and_theme_windows(catalog):
+    import sys
+    if sys.platform!="win32": pytest.skip("Windows GUI validation")
+    from desktop_app import CarScoutApp,DARK,LIGHT
+    app=CarScoutApp()
+    try:
+        app.ensure_price_reference=lambda *a,**kw:None
+        for geometry in ("1180x700","1460x850"):
+            app.geometry(geometry);app.update_idletasks()
+            p=app.selection_panel
+            before=(app.winfo_width(),app.winfo_height(),app.preview_host.winfo_width(),app.results_table.winfo_width())
+            v=car(trim="Very long vehicle trim and equipment package "*5,engine="Long engine description "*10)
+            p.set_vehicle(v,score(v,SearchFilters()));app.update_idletasks()
+            after=(app.winfo_width(),app.winfo_height(),app.preview_host.winfo_width(),app.results_table.winfo_width())
+            assert after==before
+            p.clear();app.update_idletasks()
+        app._change_theme("dark");app.update_idletasks()
+        assert app.cget("bg")==DARK["BG"] and store.get_setting("theme")=="dark"
+        app._change_theme("light")
+        assert app.cget("bg")==LIGHT["BG"]
+    finally:
+        app._on_close()
