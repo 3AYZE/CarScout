@@ -45,7 +45,12 @@ def parse(data):
         if line["published_date"]: date.fromisoformat(line["published_date"])
         u=urlparse(line["source_url"])
         if u.scheme!="https" or not u.hostname: raise ValueError("Invalid source URL")
-        r=bc.record(line["year"],line["make"],line["model"],line["trim"],line["drivetrain"],line["msrp"],"CarScout / published MSRP",line["source_url"],line["powertrain"])
+        source="CarScout / published MSRP"
+        if line["note"].startswith("OEM audited "):
+            if line["destination"]!="excluded" or not line["published_date"]:
+                raise ValueError(f"Audited MSRP lacks price basis or publication date at line {reader.line_num}")
+            source=f"CarScout / OEM audited r{rev}"
+        r=bc.record(line["year"],line["make"],line["model"],line["trim"],line["drivetrain"],line["msrp"],source,line["source_url"],line["powertrain"])
         if not r: raise ValueError(f"Invalid vehicle price at CSV line {reader.line_num}: {line['year']} {line['make']} {line['model']} {line['trim']}")
         ident=(r[0],bc.key(r[1]),bc.key(r[2]),bc.key(r[3]),r[4],r[8],line["scope"])
         if ident in seen: raise ValueError("Duplicate price identity")

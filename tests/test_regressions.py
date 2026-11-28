@@ -200,7 +200,7 @@ def test_discontinued_cached_price_not_presented(catalog):
 
 @pytest.mark.parametrize("model,trim,year,drive,expected",[
     ("Civic Sedan","LX",2022,"FWD",21900),
-    ("Civic","LX",2023,"FWD",23750),
+    ("Civic","LX",2023,"FWD",23450),
     ("Civic","LX",2024,"FWD",23950),
     ("Civic","Hatchback LX",2024,"FWD",24950),
     ("Civic Hatchback","Sport Touring",2023,"FWD",31250),
@@ -551,7 +551,7 @@ def test_unknown_trim_remains_starting_price(catalog):
     (2024,"Toyota","Corolla","LE CVT","","Gasoline",22050,"verified"),
     (2022,"Nissan","Pathfinder","SL FWD","FWD","Gasoline",39590,"verified"),
     (2024,"Kia","Sportage","Plug-In Hybrid X-Line Prestige AWD","AWD","Plug-in hybrid",43990,"verified"),
-    (2024,"Jeep","Wrangler","Unlimited Sahara 4xe","","Plug-in hybrid",57695,"close"),
+    (2024,"Jeep","Wrangler","Unlimited Sahara 4xe","","Plug-in hybrid",56845,"verified"),
     (2022,"Jeep","Gladiator","Rubicon","","",49110,"close"),
     (2023,"Dodge","Hornet","GT Plus AWD","AWD","Gasoline",35735,"close"),
     (2024,"BMW","3 Series","330i RWD","RWD","Gasoline",44500,"close"),
@@ -627,3 +627,30 @@ def test_crosstrek_plugin_catalog(catalog):
     assert oc.stats()>=655
     r=oc.lookup(car(year=2023,make="Subaru",model="Crosstrek",trim="Plug-in Hybrid",drivetrain="AWD",fuel_type="Plug-in hybrid"))
     assert r["original_msrp"]==36845
+
+
+def test_oem_audit_snapshot_rows(catalog):
+    from app import owned_catalog as oc
+    import csv,io
+    rows=list(csv.DictReader(io.StringIO(oc.SEED.read_text(encoding="utf-8"))))
+    audited=[r for r in rows if r["note"].startswith("OEM audited ")]
+    assert len(audited)>=78
+    assert all(r["published_date"] and r["destination"]=="excluded" for r in audited)
+    assert oc.stats()==len(rows)
+
+@pytest.mark.parametrize("trim,amount",[("Sport S",49995),("Sahara",56845),("Rubicon",60585),("High Altitude",66995)])
+def test_wrangler_launch_audit(catalog,trim,amount):
+    from app import owned_catalog as oc
+    result=oc.lookup(car(year=2024,make="Jeep",model="Wrangler",trim=f"Unlimited {trim} 4xe",drivetrain="4WD",fuel_type="Plug-in hybrid"))
+    assert result["original_msrp"]==amount and result["original_msrp_confidence"]=="verified"
+    assert result["original_msrp_source"].startswith("CarScout / OEM audited r")
+
+def test_audited_price_replaces_old_owned_cache(catalog):
+    from app import owned_catalog as oc
+    from app.providers.price_reference import apply_reference
+    v=car(year=2023,make="Honda",model="Civic",trim="Sport",fuel_type="Gasoline",original_msrp=25350,original_msrp_confidence="verified",original_msrp_source="CarScout / published MSRP")
+    apply_reference(v,oc.lookup(v))
+    assert v.original_msrp==24650
+    v.original_msrp=26000; v.original_msrp_source="Independent manufacturer sticker"
+    apply_reference(v,oc.lookup(v))
+    assert v.original_msrp==26000

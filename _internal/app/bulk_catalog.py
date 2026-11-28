@@ -292,6 +292,17 @@ def merge(primary, extra):
             replace=not out.get(p) or not old_valid or (new>old) or (new==old and extra['latest_model_year']>(out.get('latest_model_year') or 0))
         else:
             replace=not out.get(p) or new>old
+        # Corrected, source-audited owned prices must reach listings cached
+        # before the correction, without displacing stronger independent evidence.
+        previous_source=str(out.get(p+'_source') or '')
+        incoming_source=str(extra.get(p+'_source') or '')
+        old_audit=re.fullmatch(r'CarScout / OEM audited r(\d+)',previous_source)
+        new_audit=re.fullmatch(r'CarScout / OEM audited r(\d+)',incoming_source)
+        audit_upgrade=bool(new_audit and (previous_source=="CarScout / published MSRP" or
+            (old_audit and int(new_audit[1])>int(old_audit[1]))))
+        if audit_upgrade and new>=old and (p!='latest_new_price' or
+                (out.get('latest_model_match')!='discontinued' and extra.get('latest_model_year')==out.get('latest_model_year'))):
+            replace=True
         if not replace: continue
         for k in fields:
             out.pop(k,None)
