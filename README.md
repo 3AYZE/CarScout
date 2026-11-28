@@ -68,3 +68,7 @@ Catalog revision 5 contains 512 MSRP records (+85 sourced configurations). Inclu
 ## v0.34 — Catalog revision 6
 
 655 owned MSRP records, adding 143 source-linked configurations across Jeep, Audi, Chrysler, Cadillac, Land Rover, Nissan, Subaru, Volkswagen and Lexus. Manufacturer launch tables and explicitly differentiated trim references are used; Audi Club reproduced tables and other secondary sources remain approximate. Destination charges are excluded where confirmed, with explicit subtraction noted for Lexus NX and Jetta. No paid dependencies. Existing 512 records retained, with new catalog bundled offline.
+
+## v0.35 — Lightweight runtime
+
+Corrected the invalid Crosstrek PHEV trim label in catalog revision 7 (655 records retained). Catalog errors identify the exact row. The owned catalog caches up to 256 immutable model-family query results, invalidated atomically on replacement. Photos debounce selection, use a two-worker executor, resize outside Tk, and cache only bounded display-size thumbnails (48 entries, 8 MiB cap). Search result refreshes are throttled to 600 ms. PyInstaller no longer collects every pypdf submodule/data file; frozen PDF parsing is smoke-tested, and existing one-file portable distribution is preserved. Actual EXE size and end-to-end UI performance must be checked after the build.

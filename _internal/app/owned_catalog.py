@@ -7,6 +7,7 @@ is accepted from the catalog. The bundled CSV remains available offline.
 from __future__ import annotations
 import base64, csv, hashlib, io, os, sqlite3, threading, re
 from contextlib import closing
+from functools import lru_cache
 from datetime import date
 from pathlib import Path
 from urllib.parse import urlparse
@@ -45,7 +46,7 @@ def parse(data):
         u=urlparse(line["source_url"])
         if u.scheme!="https" or not u.hostname: raise ValueError("Invalid source URL")
         r=bc.record(line["year"],line["make"],line["model"],line["trim"],line["drivetrain"],line["msrp"],"CarScout / published MSRP",line["source_url"],line["powertrain"])
-        if not r: raise ValueError("Invalid vehicle price")
+        if not r: raise ValueError(f"Invalid vehicle price at CSV line {reader.line_num}: {line['year']} {line['make']} {line['model']} {line['trim']}")
         ident=(r[0],bc.key(r[1]),bc.key(r[2]),bc.key(r[3]),r[4],r[8],line["scope"])
         if ident in seen: raise ValueError("Duplicate price identity")
         seen.add(ident)
@@ -74,6 +75,7 @@ def install(data):
             c.execute("DELETE FROM prices")
             c.executemany("INSERT INTO prices VALUES ("+",".join("?" for _ in range(16))+")",rows)
             c.execute("INSERT OR REPLACE INTO metadata VALUES (1,?,?)",(rev,digest))
+        _model_rows.cache_clear()
     return True
 
 def ensure():
@@ -87,6 +89,12 @@ def stats():
     ensure()
     with closing(_connect()) as c:
         return c.execute("SELECT COUNT(*) FROM prices").fetchone()[0]
+
+@lru_cache(maxsize=256)
+def _model_rows(path,make_key,model_key):
+    # Immutable rows only: no listing objects or SQLite connections in cache.
+    with closing(sqlite3.connect(path,timeout=10)) as c:
+        return tuple(c.execute("SELECT year,make,model,trim,drive,amount,source,url,fuel,scope,destination,published,checked,note FROM prices WHERE make_key=? AND model_key=? ORDER BY year DESC",(make_key,model_key)).fetchall())
 
 def lookup(v):
     ensure()
@@ -118,8 +126,8 @@ def lookup(v):
     trim=" ".join(trim.split())
     lookup_drive=v.drivetrain or bc.trim_drive(original_trim)
     if mk=="jeep" and model=="Wrangler 4xe" and not lookup_drive: lookup_drive="4WD"
-    with closing(_connect()) as c:
-        records=c.execute("SELECT year,make,model,trim,drive,amount,source,url,fuel,scope,destination,published,checked,note FROM prices WHERE make_key=? AND model_key=? ORDER BY year DESC",(bc.key(make),bc.key(model))).fetchall()
+    with LOCK:
+        records=_model_rows(str(db_path()),bc.key(make),bc.key(model))
     years={}
     for r in records: years.setdefault(r[0],[]).append(r)
     def choose(y):

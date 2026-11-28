@@ -91,6 +91,14 @@ if __name__ == "__main__":
         if sum(bulk_catalog.stats().values()) < 700 or owned_catalog.stats() < 180:
             app._on_close()
             raise SystemExit("Bundled catalog is missing or incomplete")
+        # Verify the frozen PDF parser still works without collecting its entire package.
+        import io
+        from pypdf import PdfReader, PdfWriter
+        writer=PdfWriter();writer.add_blank_page(width=72,height=72)
+        buffer=io.BytesIO();writer.write(buffer);buffer.seek(0)
+        if len(PdfReader(buffer).pages)!=1:
+            app._on_close()
+            raise SystemExit("PDF parser smoke test failed")
         app.after(1800, app._on_close)
     if len(sys.argv) in (3, 4) and sys.argv[1] == "--updated-marker":
         from app.updater import mark_ready

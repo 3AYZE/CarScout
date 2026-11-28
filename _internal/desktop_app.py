@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import io
+from concurrent.futures import ThreadPoolExecutor
 import json
 import os
 import queue
@@ -153,21 +154,29 @@ class ScrollFrame(ttk.Frame):
 
 
 class AsyncPhoto(ttk.Frame):
-    """One lazily loaded listing image. Only selected/detail cars are downloaded."""
+    """Debounced thumbnails; at most two downloads across the application."""
 
-    _bytes_cache: dict[str, bytes] = {}
-    _cache_order: list[str] = []
+    _bytes_cache: dict[tuple, bytes] = {}
+    _cache_order: list[tuple] = []
     _cache_limit = 48
+    _cache_bytes = 0
+    _max_cache_bytes = 8 * 1024 * 1024
+    _executor = ThreadPoolExecutor(max_workers=2, thread_name_prefix="CarScoutPhoto")
 
     def __init__(self, parent, width=190, height=112, **kwargs):
         super().__init__(parent, style="Top.TFrame", **kwargs)
         self.width = int(width); self.height = int(height)
         self.canvas = tk.Canvas(self, width=self.width, height=self.height, bg=SURFACE_ALT, highlightthickness=0)
         self.canvas.pack()
-        self._queue: queue.Queue = queue.Queue()
         self._token = 0
         self._photo = None
         self._poll_id = None
+        self._start_id = None
+        self._future = None
+        self._future_token = -1
+        self._wanted = None
+        self._shown = None
+        self.bind("<Destroy>", self._destroy_photo, add="+")
         self._show_text("No photo")
 
     def _show_text(self, text: str):
@@ -175,83 +184,105 @@ class AsyncPhoto(ttk.Frame):
         self.canvas.create_text(self.width/2, self.height/2, text=text, fill=MUTED, font=("Segoe UI", 9, "bold"), width=self.width-20)
 
     @classmethod
-    def _remember(cls, url: str, data: bytes):
-        cls._bytes_cache[url] = data
-        if url in cls._cache_order:
-            cls._cache_order.remove(url)
-        cls._cache_order.append(url)
-        while len(cls._cache_order) > cls._cache_limit:
+    def _remember(cls, key, data: bytes):
+        if key in cls._bytes_cache:
+            cls._cache_bytes -= len(cls._bytes_cache[key])
+            cls._cache_order.remove(key)
+        cls._bytes_cache[key] = data
+        cls._cache_bytes += len(data)
+        cls._cache_order.append(key)
+        while len(cls._cache_order) > cls._cache_limit or cls._cache_bytes > cls._max_cache_bytes:
             old = cls._cache_order.pop(0)
-            cls._bytes_cache.pop(old, None)
+            cls._cache_bytes -= len(cls._bytes_cache.pop(old))
+
+    @staticmethod
+    def _fetch(key):
+        url,width,height=key
+        with requests.get(url,timeout=(3,5),stream=True,headers={"User-Agent":"Mozilla/5.0 CarScoutFree","Accept":"image/*"}) as r:
+            r.raise_for_status()
+            data=bytearray()
+            for chunk in r.iter_content(65536):
+                data.extend(chunk)
+                if len(data)>6*1024*1024: raise ValueError("Photo too large")
+        # Decode and resize outside Tk; cache only display-sized thumbnails.
+        with Image.open(io.BytesIO(data)) as image:
+            if image.width*image.height>20000000: raise ValueError("Photo dimensions too large")
+            image.draft("RGB",(width,height))
+            image.thumbnail((width,height),Image.Resampling.LANCZOS)
+            result=io.BytesIO()
+            image.convert("RGB").save(result,format="JPEG",quality=85)
+            return result.getvalue()
 
     def load(self, url: str):
-        self._token += 1
-        token = self._token
-        self._photo = None
-        if not url:
-            self._show_text("Photo unavailable")
+        key=(url,self.width,self.height) if url else None
+        if key==self._wanted and (self._photo is not None or self._start_id is not None or self._future is not None):
             return
-        cached = self._bytes_cache.get(url)
+        self._token+=1
+        self._wanted=key
+        self._shown=None
+        self._photo=None
+        if self._start_id is not None:
+            self.after_cancel(self._start_id);self._start_id=None
+        if self._future is not None and self._future.cancel():
+            self._future=None
+        if not key:
+            self._show_text("Photo unavailable");return
+        cached=self._bytes_cache.get(key)
         if cached is not None:
-            self._apply_bytes(token, cached)
-            return
+            self._remember(key,cached)
+            self._apply_bytes(self._token,cached);return
         self._show_text("Loading photo…")
-        if self._poll_id is None:
-            self._poll_id = self.after(40, self._poll)
+        self._start_id=self.after(120,self._start)
 
-        def worker():
-            try:
-                r = requests.get(
-                    url, timeout=(3, 5), stream=True,
-                    headers={"User-Agent": "Mozilla/5.0 CarScoutFree/0.8", "Accept": "image/avif,image/webp,image/apng,image/*,*/*;q=0.8"},
-                )
-                r.raise_for_status()
-                limit = 6 * 1024 * 1024
-                chunks = []; total = 0
-                for chunk in r.iter_content(65536):
-                    if not chunk:
-                        continue
-                    total += len(chunk)
-                    if total > limit:
-                        raise RuntimeError("image too large")
-                    chunks.append(chunk)
-                data = b"".join(chunks)
-                if not data:
-                    raise RuntimeError("empty image")
-                self._queue.put((token, url, data, ""))
-            except Exception as exc:
-                self._queue.put((token, url, b"", str(exc)))
-
-        threading.Thread(target=worker, daemon=True, name="CarScoutPhoto").start()
+    def _start(self):
+        self._start_id=None
+        if not self._wanted or self._shown==self._wanted: return
+        if self._future is not None:
+            # One in-flight task per widget; rapid selections replace the desired key.
+            return
+        self._future_token=self._token
+        self._future_key=self._wanted
+        self._future=self._executor.submit(self._fetch,self._future_key)
+        if self._poll_id is None: self._poll_id=self.after(60,self._poll)
 
     def _poll(self):
-        self._poll_id = None
+        self._poll_id=None
+        future=self._future
+        if future is None: return
+        if not future.done():
+            self._poll_id=self.after(60,self._poll);return
+        self._future=None
+        token,key=self._future_token,self._future_key
         try:
-            while True:
-                token, url, data, err = self._queue.get_nowait()
-                if token != self._token:
-                    continue
-                if err:
-                    self._show_text("Photo unavailable")
-                else:
-                    self._remember(url, data)
-                    self._apply_bytes(token, data)
-        except queue.Empty:
-            pass
-        if self.winfo_exists() and any(t.is_alive() and t.name == "CarScoutPhoto" for t in threading.enumerate()):
-            self._poll_id = self.after(60, self._poll)
+            data=future.result()
+        except Exception:
+            if token==self._token: self._show_text("Photo unavailable")
+        else:
+            if token==self._token:
+                self._remember(key,data)
+                self._apply_bytes(token,data)
+        if token!=self._token and self._start_id is None: self._start()
 
     def _apply_bytes(self, token: int, data: bytes):
-        if token != self._token or not self.winfo_exists():
-            return
+        if token!=self._token or not self.winfo_exists(): return
         try:
-            image = Image.open(io.BytesIO(data)).convert("RGB")
-            image = ImageOps.contain(image, (self.width, self.height), Image.Resampling.LANCZOS)
-            self._photo = ImageTk.PhotoImage(image)
+            with Image.open(io.BytesIO(data)) as image:
+                self._photo=ImageTk.PhotoImage(image)
+            self._shown=self._wanted
             self.canvas.delete("all")
-            self.canvas.create_image(self.width/2, self.height/2, image=self._photo, anchor="center")
+            self.canvas.create_image(self.width/2,self.height/2,image=self._photo,anchor="center")
         except Exception:
             self._show_text("Photo unavailable")
+
+    def _destroy_photo(self,event):
+        if event.widget is not self: return
+        for timer in (self._poll_id,self._start_id):
+            if timer is not None:
+                try: self.after_cancel(timer)
+                except tk.TclError: pass
+        if self._future is not None: self._future.cancel()
+        self._future=None
+        self._wanted=None
 
 
 class CarCard(ttk.Frame):
@@ -1815,7 +1846,7 @@ class CarScoutApp(tk.Tk):
     def _vehicle_key(v: VehicleListing) -> str:
         return (v.vin or "").strip().upper() or (v.source_url or "").split("#")[0] or v.id
 
-    def _schedule_score_refresh(self, delay_ms: int = 320):
+    def _schedule_score_refresh(self, delay_ms: int = 600):
         # Throttle rather than re-score/re-sort the entire market for every returned page.
         if self._pending_score_id is None and not self._closing:
             self._pending_score_id = self.after(delay_ms, self._refresh_live_results)

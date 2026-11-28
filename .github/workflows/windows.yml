@@ -30,7 +30,7 @@ jobs:
       - name: Build portable executable
         shell: pwsh
         run: |
-          python -m PyInstaller --noconfirm --clean --onefile --windowed --name CarScout --paths _internal --add-data "_internal/app/catalog_seed;app/catalog_seed" --add-data "_internal/app/catalog_owned;app/catalog_owned" --collect-all pydantic --collect-all pypdf CarScoutFree.pyw
+          python -m PyInstaller --noconfirm --clean --onefile --windowed --name CarScout --paths _internal --add-data "_internal/app/catalog_seed;app/catalog_seed" --add-data "_internal/app/catalog_owned;app/catalog_owned" --collect-all pydantic CarScoutFree.pyw
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - name: Smoke test packaged executable
         shell: pwsh

@@ -589,3 +589,41 @@ def test_catalog_revision6(catalog,year,make,model,trim,drive,fuel,amount,confid
 def test_catalog_revision6_count(catalog):
     from app import owned_catalog as oc
     assert oc.stats()>=655
+
+
+def test_owned_catalog_model_cache_invalidation(catalog):
+    from app import owned_catalog as oc
+    import csv,io
+    v=car(year=2025,make="Honda",model="Accord",trim="SE",drivetrain="FWD",fuel_type="Gasoline")
+    oc.ensure()
+    oc._model_rows.cache_clear()
+    first=oc.lookup(v)
+    before=oc._model_rows.cache_info()
+    assert oc.lookup(v)==first
+    assert oc._model_rows.cache_info().hits==before.hits+1
+    data=list(csv.reader(io.StringIO(oc.SEED.read_text(encoding="utf-8"))))
+    revision=str(int(data[1][0])+1)
+    for row in data[1:]:
+        row[0]=revision
+        if row[1:6]==["2025","Honda","Accord","SE","FWD"]: row[7]="30561"
+    out=io.StringIO();csv.writer(out).writerows(data)
+    assert oc.install(out.getvalue().encode())
+    assert oc.lookup(v)["original_msrp"]==30561
+    assert oc._model_rows.cache_info().maxsize==256
+
+def test_photo_cache_is_bounded(monkeypatch):
+    from desktop_app import AsyncPhoto as P
+    monkeypatch.setattr(P,"_bytes_cache",{})
+    monkeypatch.setattr(P,"_cache_order",[])
+    monkeypatch.setattr(P,"_cache_bytes",0)
+    monkeypatch.setattr(P,"_max_cache_bytes",100)
+    for i in range(10): P._remember((str(i),250,138),b"x"*30)
+    assert len(P._bytes_cache)==3 and P._cache_bytes==90
+    P._remember(("9",250,138),b"y"*20)
+    assert P._cache_bytes==80
+
+def test_crosstrek_plugin_catalog(catalog):
+    from app import owned_catalog as oc
+    assert oc.stats()>=655
+    r=oc.lookup(car(year=2023,make="Subaru",model="Crosstrek",trim="Plug-in Hybrid",drivetrain="AWD",fuel_type="Plug-in hybrid"))
+    assert r["original_msrp"]==36845
