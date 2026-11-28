@@ -72,13 +72,17 @@ jobs:
           path: |
             dist/CarScout.exe
             dist/update.json
-          retention-days: 30
+          retention-days: 90
       - name: Publish to permanent rolling download
+        continue-on-error: true
         if: github.ref == 'refs/heads/codex/catalog-reliability-v024'
         shell: pwsh
         env:
-          GH_TOKEN: ${{ github.token }}
+          GH_TOKEN: ${{ secrets.CARSCOUT_PUBLISH_TOKEN || github.token }}
         run: |
+          $head = gh api "repos/$env:GITHUB_REPOSITORY/git/ref/heads/codex/catalog-reliability-v024" --jq ".object.sha"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          if ($head.Trim() -ne $env:GITHUB_SHA) { Write-Host "Superseded build; skipping rolling publication."; exit 0 }
           gh release view rolling --repo $env:GITHUB_REPOSITORY 2>$null
           if ($LASTEXITCODE -ne 0) {
             gh release create rolling --repo $env:GITHUB_REPOSITORY --target $env:GITHUB_SHA --title "CarScout — Windows download" --notes "Permanent Windows download. The same executable and update manifest are replaced by verified builds. In the app, use Settings > Check for updates." --prerelease

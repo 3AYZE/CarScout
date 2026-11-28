@@ -10,6 +10,7 @@ import subprocess
 import sys
 import tempfile
 import time
+import zipfile
 from pathlib import Path
 
 import requests
@@ -22,6 +23,9 @@ TAG = "rolling"
 ASSET = "CarScout.exe"
 MANIFEST = "update.json"
 MAX_EXE = 150 * 1024 * 1024
+MAX_ARCHIVE = MAX_EXE + 2 * 1024 * 1024
+WORKFLOW = "windows.yml"
+BRANCH = "codex/catalog-reliability-v024"
 
 class AccessRequired(RuntimeError):
     pass
@@ -79,7 +83,7 @@ def validate_manifest(m, asset):
 def newer(m, build=BUILD, commit=COMMIT):
     return m["build"] > build and m["commit"] != commit
 
-def check(token=""):
+def _check_release(token=""):
     with requests.get(f"{API}/releases/tags/{TAG}", headers=_headers(token), timeout=(8, 15)) as r:
         _check_response(r)
         release = r.json()
@@ -96,6 +100,54 @@ def check(token=""):
     m = validate_manifest(json.loads(data), exe)
     return (m, exe) if newer(m) else None
 
+def _api_json(path, token, params=None):
+    with requests.get(API + path, params=params, headers=_headers(token), timeout=(8, 15)) as r:
+        _check_response(r)
+        return r.json()
+
+def _check_artifacts(token):
+    payload = _api_json(f"/actions/workflows/{WORKFLOW}/runs", token,
+                        {"branch": BRANCH, "status": "success", "event": "push", "per_page": 10})
+    runs = sorted(payload.get("workflow_runs", []), key=lambda r: r.get("run_number", 0), reverse=True)
+    for run in runs:
+        if run.get("head_branch") != BRANCH or run.get("conclusion") != "success":
+            continue
+        number, commit, rid = run.get("run_number"), run.get("head_sha"), run.get("id")
+        if type(number) is not int or type(rid) is not int or not isinstance(commit,str) or not re.fullmatch(r"[0-9a-f]{40}",commit):
+            continue
+        preview = {"build": number, "commit": commit}
+        if not newer(preview):
+            return None
+        artifacts = _api_json(f"/actions/runs/{rid}/artifacts", token)
+        for a in artifacts.get("artifacts", []):
+            digest = a.get("digest") or ""
+            if (a.get("name") == "CarScout-Windows" and not a.get("expired")
+                    and type(a.get("id")) is int and type(a.get("size_in_bytes")) is int
+                    and 1 <= a["size_in_bytes"] <= MAX_ARCHIVE
+                    and re.fullmatch(r"sha256:[0-9a-f]{64}",digest)):
+                return preview, {"kind":"artifact","id":a["id"],"size":a["size_in_bytes"],"digest":digest}
+    return None
+
+def check(token=""):
+    # Prefer whichever verified channel has the higher build, including the
+    # Actions artifact when release write access is unavailable.
+    candidates, errors, successful = [], [], 0
+    for provider in (_check_release, _check_artifacts):
+        try:
+            candidate = provider(token)
+            successful += 1
+            if candidate:
+                candidates.append(candidate)
+        except (RuntimeError, ValueError, requests.RequestException) as exc:
+            errors.append(exc)
+    if candidates:
+        return max(candidates, key=lambda x: x[0]["build"])
+    if successful:
+        return None
+    if any(isinstance(e,AccessRequired) for e in errors):
+        raise AccessRequired("GitHub read access is required for the private update channel.")
+    raise RuntimeError(str(errors[-1]) if errors else "Update channel unavailable.")
+
 def sha256_file(path):
     h = hashlib.sha256()
     with Path(path).open("rb") as f:
@@ -111,24 +163,64 @@ def verify_exe(path, size, digest):
         if f.read(2) != b"MZ":
             raise ValueError("Downloaded file is not a Windows executable.")
 
+def _receive(response, output, expected, cancel, limit=300):
+    start, count = time.monotonic(), 0
+    with response as r, Path(output).open("xb") as f:
+        _check_response(r)
+        for chunk in r.iter_content(256*1024):
+            if cancel() or time.monotonic()-start > limit:
+                raise TimeoutError("Update download cancelled or timed out.")
+            count += len(chunk)
+            if count > expected:
+                raise ValueError("Update exceeds expected size.")
+            f.write(chunk)
+    if count != expected:
+        raise ValueError("Incomplete update download.")
+
+def unpack_artifact(archive, output, preview, cancel=lambda: False):
+    with zipfile.ZipFile(archive) as z:
+        if sorted(z.namelist()) != [ASSET, MANIFEST]:
+            raise ValueError("Unexpected update archive contents.")
+        meta, exe = z.getinfo(MANIFEST), z.getinfo(ASSET)
+        if not 1 <= meta.file_size <= 16384 or not 4096 <= exe.file_size <= MAX_EXE:
+            raise ValueError("Invalid update archive sizes.")
+        manifest = validate_manifest(json.loads(z.read(meta)), {"size":exe.file_size})
+        if manifest["build"] != preview["build"] or manifest["commit"] != preview["commit"]:
+            raise ValueError("Update manifest does not match the verified workflow run.")
+        count = 0
+        with z.open(exe) as src, Path(output).open("xb") as dst:
+            while True:
+                if cancel():
+                    raise TimeoutError("Update download cancelled.")
+                chunk = src.read(256*1024)
+                if not chunk:
+                    break
+                count += len(chunk)
+                if count > manifest["size"]:
+                    raise ValueError("Update exceeds expected size.")
+                dst.write(chunk)
+        verify_exe(output,manifest["size"],manifest["sha256"])
+    return manifest
+
 def download(m, asset, token="", cancel=lambda: False):
-    validate_manifest(m, asset)
+    if asset.get("kind") != "artifact":
+        validate_manifest(m, asset)
     target = Path(sys.executable).resolve()
     stage = Path(tempfile.mkdtemp(prefix=".carscout-update-", dir=target.parent))
     output = stage / "new.exe"
     try:
-        count = 0
-        start = time.monotonic()
-        with _open_asset(asset, token) as r, output.open("xb") as f:
-            _check_response(r)
-            for chunk in r.iter_content(256*1024):
-                if cancel() or time.monotonic()-start > 300:
-                    raise TimeoutError("Update download cancelled or timed out.")
-                count += len(chunk)
-                if count > m["size"]:
-                    raise ValueError("Update exceeds expected size.")
-                f.write(chunk)
-        verify_exe(output, m["size"], m["sha256"])
+        if asset.get("kind") == "artifact":
+            archive = stage / "download.zip"
+            response = requests.get(f"{API}/actions/artifacts/{asset['id']}/zip", headers=_headers(token), timeout=(8,20), stream=True)
+            _receive(response, archive, asset["size"], cancel)
+            if "sha256:" + sha256_file(archive) != asset["digest"]:
+                raise ValueError("Workflow artifact failed integrity verification.")
+            manifest = unpack_artifact(archive, output, m, cancel)
+            m.update(manifest)
+            archive.unlink()
+        else:
+            _receive(_open_asset(asset,token), output, m["size"], cancel)
+            verify_exe(output, m["size"], m["sha256"])
         return stage
     except BaseException:
         shutil.rmtree(stage, ignore_errors=True)

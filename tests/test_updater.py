@@ -62,3 +62,32 @@ def test_failed_start_rolls_back(tmp_path):
 def test_asset_digest_mismatch():
     m,a=manifest()
     with pytest.raises(ValueError): u.validate_manifest(m,a|{"digest":"sha256:"+"0"*64})
+
+
+def test_verified_artifact_unpack(tmp_path):
+    import zipfile,json
+    data=b"MZ"+b"a"*4094
+    m,_=manifest(data); archive=tmp_path/"download.zip"
+    with zipfile.ZipFile(archive,"w") as z:
+        z.writestr("CarScout.exe",data)
+        z.writestr("update.json",json.dumps(m))
+    out=tmp_path/"new.exe"
+    assert u.unpack_artifact(archive,out,{"build":m["build"],"commit":m["commit"]})==m
+    assert out.read_bytes()==data
+    with pytest.raises(ValueError,match="workflow run"):
+        u.unpack_artifact(archive,tmp_path/"wrong.exe",{"build":9,"commit":m["commit"]})
+
+def test_reject_unexpected_artifact_path(tmp_path):
+    import zipfile
+    archive=tmp_path/"download.zip"
+    with zipfile.ZipFile(archive,"w") as z:
+        z.writestr("../bad.exe","bad")
+    with pytest.raises(ValueError,match="archive contents"):
+        u.unpack_artifact(archive,tmp_path/"new.exe",{"build":8,"commit":"a"*40})
+
+def test_artifact_fallback_when_release_unavailable(monkeypatch):
+    def denied(token): raise u.AccessRequired("private")
+    candidate=({"build":8,"commit":"a"*40},{"kind":"artifact","id":1})
+    monkeypatch.setattr(u,"_check_release",denied)
+    monkeypatch.setattr(u,"_check_artifacts",lambda token:candidate)
+    assert u.check("example")==candidate

@@ -759,7 +759,8 @@ class CarScoutApp(tk.Tk):
                         messagebox.showinfo("CarScout update", "You already have the latest available build.", parent=self)
                     else:
                         m, asset = result
-                        if messagebox.askyesno("CarScout update", f"Version {m['version']} (build {m['build']}) is available. Download and restart? Your saved cars and settings stay unchanged.", parent=self):
+                        label = f"Version {m['version']} (build {m['build']})" if m.get("version") else f"Verified build {m['build']}"
+                        if messagebox.askyesno("CarScout update", f"{label} is available. Download and restart? Your saved cars and settings stay unchanged.", parent=self):
                             self._download_app_update(m, asset, token)
                 elif kind == "update_downloaded":
                     _, stage, m, error = event
@@ -2466,7 +2467,7 @@ class CarScoutApp(tk.Tk):
         threading.Thread(target=work, daemon=True, name="CarScoutUpdateCheck").start()
 
     def _request_update_access(self):
-        token = simpledialog.askstring("Private update channel", "GitHub repository read access is required. Enter a fine-grained token with read-only Contents access to CarScout (not saved), or cancel.", show="*", parent=self)
+        token = simpledialog.askstring("Private update channel", "GitHub repository read access is required. Enter a fine-grained token with read-only Contents and Actions access to CarScout (not saved), or cancel.", show="*", parent=self)
         if token and token.strip():
             self._check_app_update(token.strip())
 
