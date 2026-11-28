@@ -195,6 +195,9 @@ def split_vehicle_title(title: str) -> tuple[int | None, str, str, str]:
         remainder = " ".join(words[1:])
     make = canonical_make(make)
 
+    # Match alternate marketing spelling before normalizing the family.
+    if make=="Toyota":
+        remainder=re.sub(r"^GR\s+Supra\b","Supra",remainder,flags=re.I)
     model, trim = _prefix_model(make, remainder)
     if model:
         make,model,trim=normalize_model_trim(make,model,trim)

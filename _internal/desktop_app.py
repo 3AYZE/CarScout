@@ -1493,7 +1493,7 @@ class CarScoutApp(tk.Tk):
     def _refresh_model_choices(self,reset=False):
         make=self.make_var.get()
         models=set(known_models(make)) if make!="Any" else set()
-        models.update(v.model for v in self.live_results+self.imported if canonical_make(v.make)==make and v.model and v.model!="Unknown")
+        models.update(normalize_model_trim(v.make,v.model,v.trim)[1] for v in self.live_results+self.imported if canonical_make(v.make)==make and v.model and v.model!="Unknown")
         values=["Any"]+sorted(models)
         self.model_box.configure(values=values)
         if reset or self.model_var.get() not in values: self.model_var.set("Any")

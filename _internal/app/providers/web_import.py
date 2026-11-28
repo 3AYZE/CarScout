@@ -183,7 +183,7 @@ def parse_listing_html(url: str, html: str, source_name: str | None = None) -> V
         return value.strip() if isinstance(value,str) else ""
     engine=specification(vehicle.get("vehicleEngine",{}).get("name")) if isinstance(vehicle.get("vehicleEngine"),dict) and specification(vehicle.get("vehicleEngine",{}).get("name")) else engine
     transmission=specification(vehicle.get("vehicleTransmission")) or transmission
-    drivetrain=specification(vehicle.get("driveWheelConfiguration")).split("/")[-1].removesuffix("Drive") or drivetrain
+    drivetrain=specification(vehicle.get("driveWheelConfiguration")).split("/")[-1] or drivetrain
     body_style=specification(vehicle.get("bodyType"))
     fuel_type=specification(vehicle.get("fuelType"))
 
