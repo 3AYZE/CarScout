@@ -654,3 +654,42 @@ def test_audited_price_replaces_old_owned_cache(catalog):
     v.original_msrp=26000; v.original_msrp_source="Independent manufacturer sticker"
     apply_reference(v,oc.lookup(v))
     assert v.original_msrp==26000
+
+
+def test_click_sort_numeric_missing_last():
+    from desktop_app import sorted_vehicle_rows
+    a=car(id="a",price=9000,mileage=70000,original_msrp=20000)
+    b=car(id="b",price=25000,mileage=9000,original_msrp=40000)
+    c=car(id="c",price=12000,mileage=30000,original_msrp=None)
+    rows=[(v,score(v,SearchFilters())) for v in (a,b,c)]
+    assert [v.id for v,_ in sorted_vehicle_rows(rows,"price")]==["a","c","b"]
+    assert [v.id for v,_ in sorted_vehicle_rows(rows,"mileage",True)]==["a","c","b"]
+    assert [v.id for v,_ in sorted_vehicle_rows(rows,"original_msrp",True)]==["b","a","c"]
+    assert [v.id for v,_ in sorted_vehicle_rows(rows,"original_msrp")]==["a","b","c"]
+
+def test_historical_value_is_estimate():
+    from app.scoring import deal_value_label
+    from types import SimpleNamespace
+    b=SimpleNamespace(excluded=False,recommendation="VERIFY HISTORY",repair_high=0)
+    v=car(year=2022,price=18000,mileage=30000,original_msrp=35000,original_msrp_confidence="verified")
+    assert deal_value_label(v,b)=="Est. Good"
+    v.original_msrp_confidence="model_base"
+    assert deal_value_label(v,b)=="Unverified"
+    b.recommendation="HISTORY CONFLICT"
+    assert deal_value_label(v,b)=="Poor"
+
+@pytest.mark.parametrize("year,make,model,trim,drive,fuel,amount",[
+    (2023,"Subaru","Crosstrek","2.5i Sport CVT","AWD","Gasoline",27995),
+    (2025,"Toyota","Camry","LE","FWD","Hybrid",28400),
+    (2025,"Chevrolet","Equinox","LT with 1LT FWD","FWD","Gasoline",28600),
+    (2024,"BMW","X3","sDrive30i RWD","RWD","Gasoline",46900),
+    (2022,"BMW","4 Series","430i Coupe RWD","RWD","Gasoline",45800),
+    (2021,"Audi","Q3","S line Premium","AWD","Gasoline",36000),
+    (2023,"Jeep","Wrangler","Unlimited Rubicon 4xe","4WD","Plug-in hybrid",60585),
+    (2022,"Buick","Encore","Preferred AWD","AWD","Gasoline",26720),
+    (2023,"MINI","Convertible","John Cooper Works","FWD","Gasoline",38900),
+    (2024,"Dodge","Hornet","R/T Plus EAWD","AWD","Plug-in hybrid",46400),
+])
+def test_revision9_screenshot_coverage(catalog,year,make,model,trim,drive,fuel,amount):
+    from app import owned_catalog as oc
+    assert oc.lookup(car(year=year,make=make,model=model,trim=trim,drivetrain=drive,fuel_type=fuel))["original_msrp"]==amount

@@ -108,11 +108,18 @@ def comparable_reference(v):
     return None,"unknown"
 
 def deal_value_label(v,b):
-    if b.excluded: return "Poor"
+    if b.excluded or b.recommendation in {"HISTORY CONFLICT","POOR VALUE","BUY NEW INSTEAD"}: return "Poor"
     reference,conf=comparable_reference(v)
     market=v.local_market_value if v.market_sample_count>=3 else None
     effective=v.price+b.repair_high
-    if not reference and not market: return "Unverified"
+    if not reference and not market:
+        # Original trim MSRP is weaker evidence than a current comparable.
+        # Never rate an unidentified trim, base-only price or unsupported value.
+        original=v.original_msrp
+        if original and original>0 and v.original_msrp_confidence in {"verified","close"}:
+            margin=(original-effective)/original-required_used_discount(v)
+            return "Est. Good" if margin>=.10 else "Est. Fair" if margin>=0 else "Est. Poor"
+        return "Unverified"
     if reference and conf=="verified":
         margin=(reference-effective)/reference-required_used_discount(v)
         if margin>=.12 and (not market or effective<=market*.95): return "Excellent"

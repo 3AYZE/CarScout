@@ -344,6 +344,27 @@ class CarCard(ttk.Frame):
             ttk.Button(actions, text="Deal link unavailable", state="disabled").pack(fill="x", pady=(8, 0))
 
 
+def sorted_vehicle_rows(rows, column, descending=False):
+    """Stable numeric/text sort with missing values always last."""
+    def value(row):
+        v,b=row
+        if column=="vehicle": return (v.year,v.make.casefold(),v.model.casefold(),v.trim.casefold())
+        if column=="price": return v.price if v.price>0 else None
+        if column=="original_msrp": return v.original_msrp or None
+        if column=="latest_new": return v.latest_new_price or None
+        if column=="mileage": return v.mileage if v.mileage is not None and v.mileage>=0 else None
+        if column=="verdict":
+            return {"Excellent":6,"Good":5,"Est. Good":4,"Fair":3,"Est. Fair":2,"Est. Poor":1,"Poor":0}.get(deal_value_label(v,b))
+        return None
+    known=[];missing=[]
+    for row in rows:
+        k=value(row)
+        if k is None: missing.append(row)
+        else: known.append((k,row))
+    known.sort(key=lambda x:x[0],reverse=descending)
+    return [row for _,row in known]+missing
+
+
 class ResultsTable(ttk.Frame):
     """Fast, compact native result table.
 
@@ -358,6 +379,8 @@ class ResultsTable(ttk.Frame):
         self.app = app
         self._row_map: dict[str, tuple[VehicleListing, object]] = {}
         self._key_to_iid: dict[str, str] = {}
+        self._sort_column = None
+        self._sort_descending = False
 
         wrap = ttk.Frame(self, style="Card.TFrame")
         wrap.pack(fill="both", expand=True)
@@ -392,8 +415,9 @@ class ResultsTable(ttk.Frame):
             "dealer": 120,
             "sources": 95,
         }
+        self._headings=headings
         for col in self.COLUMNS:
-            self.tree.heading(col, text=headings[col])
+            self.tree.heading(col, text=headings[col], command=lambda c=col:self._toggle_sort(c))
             self.tree.column(col, width=widths[col], minwidth=70, anchor="w", stretch=(col == "vehicle"))
 
         self.tree.tag_configure("good", foreground=GOOD)
@@ -452,7 +476,26 @@ class ResultsTable(ttk.Frame):
         if iid in self.tree.selection() and hasattr(self.app, "selection_panel"):
             self.app.selection_panel.set_vehicle(v, b)
 
+    def _toggle_sort(self,column):
+        if self._sort_column==column:
+            self._sort_descending=not self._sort_descending
+        else:
+            self._sort_column=column
+            self._sort_descending=column=="verdict"
+        for col in self.COLUMNS:
+            indicator=(" ▼" if self._sort_descending else " ▲") if col==column else ""
+            self.tree.heading(col,text=self._headings[col]+indicator)
+        self._resort()
+
+    def _resort(self):
+        if not self._sort_column: return
+        rows=sorted_vehicle_rows([self._row_map[i] for i in self.tree.get_children("")],self._sort_column,self._sort_descending)
+        for idx,(v,b) in enumerate(rows):
+            iid=self._key_to_iid[self.app._vehicle_key(v)]
+            if self.tree.index(iid)!=idx: self.tree.move(iid,"",idx)
+
     def set_rows(self, rows: list[tuple[VehicleListing, object]], preferred_key: str | None = None):
+        if self._sort_column: rows=sorted_vehicle_rows(rows,self._sort_column,self._sort_descending)
         wanted={self.app._vehicle_key(v) for v,_ in rows}
         for key,iid in list(self._key_to_iid.items()):
             if key not in wanted:
@@ -475,6 +518,7 @@ class ResultsTable(ttk.Frame):
     def append_rows(self, rows: list[tuple[VehicleListing, object]]):
         for v, b in rows:
             self._insert_row(v, b)
+        self._resort()
         self._select_first_if_needed()
 
     def _select_first_if_needed(self):
@@ -1203,6 +1247,7 @@ class CarScoutApp(tk.Tk):
         style.configure("TCombobox", padding=6)
         style.configure("Treeview", rowheight=38, background=SURFACE, fieldbackground=SURFACE, foreground=TEXT, borderwidth=0)
         style.configure("Treeview.Heading", font=("Segoe UI", 9, "bold"),background=SURFACE_ALT,foreground=TEXT,relief="flat")
+        style.map("Treeview.Heading",background=[("pressed",NAV_ACTIVE),("active",SURFACE_ALT)],foreground=[("pressed",TEXT),("active",TEXT)])
         style.configure(".",background=SURFACE,foreground=TEXT,bordercolor=BORDER,lightcolor=SURFACE,darkcolor=SURFACE,troughcolor=BG,fieldbackground=SURFACE_ALT)
         style.configure("TButton",background=SURFACE_ALT,foreground=TEXT)
         style.configure("TCheckbutton",background=SURFACE,foreground=TEXT)

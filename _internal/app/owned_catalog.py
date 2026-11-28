@@ -119,6 +119,10 @@ def lookup(v):
         trim=re.sub(r"\s+(FWD|AWD|4WD|RWD)$","",trim,flags=re.I)
         if v.year in (2023,2024,2025):
             trim={"sport":"Sport Hybrid","sportl":"Sport-L Hybrid","sporttouring":"Sport Touring Hybrid"}.get(bc.key(trim),trim)
+    if mk=="subaru" and md=="crosstrek" and v.year==2023 and bc.key(trim) in ("25isportcvt","25sportcvt","25isport","sportcvt"):
+        trim="Sport"
+    if mk=="dodge" and md=="hornet" and v.year==2024:
+        trim=re.sub(r"\s+EAWD$","",trim,flags=re.I)
     if mk=="mercedesbenz" and md=="gla":
         trim=re.sub(r"^GLA\s+","",trim,flags=re.I)
     if mk=="nissan" and md=="rogue":
@@ -130,6 +134,13 @@ def lookup(v):
         trim=re.sub(r"\b(?:FWD|AWD|RWD|4WD)\b"," ",trim,flags=re.I)
     trim=" ".join(trim.split())
     lookup_drive=v.drivetrain or bc.trim_drive(original_trim)
+    lookup_fuel=v.fuel_type or v.engine
+    # The 2025+ US Camry has no ICE-only configuration.
+    if mk=="toyota" and md=="camry" and v.year>=2025 and not bc.configuration_fuel(model,trim,lookup_fuel):
+        lookup_fuel="hybrid"
+    if mk=="dodge" and md=="hornet" and v.year==2024 and bc.key(trim) in ("rt","rtplus"):
+        if not bc.configuration_fuel(model,trim,lookup_fuel): lookup_fuel="phev"
+        if not lookup_drive: lookup_drive="AWD"
     if mk=="jeep" and model=="Wrangler 4xe" and not lookup_drive: lookup_drive="4WD"
     with LOCK:
         records=_model_rows(str(db_path()),bc.key(make),bc.key(model))
@@ -137,7 +148,7 @@ def lookup(v):
     for r in records: years.setdefault(r[0],[]).append(r)
     def choose(y):
         candidates=[r for r in years.get(y,[]) if r[9]=="trim"]
-        r,conf=bc._choose(candidates,trim,lookup_drive,model,v.fuel_type or v.engine)
+        r,conf=bc._choose(candidates,trim,lookup_drive,model,lookup_fuel)
         if r:
             # An unknown body style cannot establish a precise Mazda3 trim.
             # Its sedan and hatchback variants have different MSRP.
