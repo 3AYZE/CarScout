@@ -7,3 +7,7 @@ __pycache__/
 *.db-shm
 bulk_catalog.json
 catalog_update_log.json
+
+/build/
+/dist/
+*.spec

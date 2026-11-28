@@ -1,0 +1,66 @@
+name: Windows rolling EXE
+on:
+  push:
+    branches: [codex/catalog-reliability-v024]
+  workflow_dispatch:
+permissions:
+  contents: write
+concurrency:
+  group: carscout-rolling-windows
+  cancel-in-progress: false
+jobs:
+  build:
+    runs-on: windows-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+          architecture: x64
+      - run: python -m pip install -r requirements.txt pytest "pyinstaller>=6.12,<7"
+      - run: python -m pytest -q
+      - name: Embed build identity
+        shell: pwsh
+        run: |
+          $version = (Select-String -Path _internal/app/build_info.py -Pattern '^VERSION = "([^"]+)"').Matches[0].Groups[1].Value
+          @("VERSION = ""$version""", "BUILD = $env:GITHUB_RUN_NUMBER", "COMMIT = ""$env:GITHUB_SHA""") | Set-Content -Encoding utf8 _internal/app/build_info.py
+      - name: Build portable executable
+        shell: pwsh
+        run: |
+          python -m PyInstaller --noconfirm --clean --onefile --windowed --name CarScout --paths _internal --add-data "_internal/app/catalog_seed;app/catalog_seed" --collect-all pydantic --collect-all pypdf CarScoutFree.pyw
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Smoke test packaged executable
+        shell: pwsh
+        run: |
+          $env:LOCALAPPDATA = Join-Path $env:RUNNER_TEMP "CarScoutSmoke"
+          $p = Start-Process -FilePath (Resolve-Path dist/CarScout.exe) -ArgumentList "--smoke-test" -PassThru
+          if (!$p.WaitForExit(90000)) { $p.Kill(); throw "Packaged app did not exit after smoke test" }
+          if ($p.ExitCode -ne 0) { throw "Packaged app exited with $($p.ExitCode)" }
+          if (!(Test-Path "$env:LOCALAPPDATA/CarScoutFree/carscout.db")) { throw "Packaged app did not initialize its database" }
+      - name: Generate update manifest
+        shell: pwsh
+        run: |
+          python scripts/make_update_manifest.py dist/CarScout.exe
+      - uses: actions/upload-artifact@v4
+        with:
+          name: CarScout-Windows
+          path: |
+            dist/CarScout.exe
+            dist/update.json
+          retention-days: 30
+      - name: Publish to permanent rolling download
+        if: github.ref == 'refs/heads/codex/catalog-reliability-v024'
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release view rolling --repo $env:GITHUB_REPOSITORY 2>$null
+          if ($LASTEXITCODE -ne 0) {
+            gh release create rolling --repo $env:GITHUB_REPOSITORY --target $env:GITHUB_SHA --title "CarScout — Windows download" --notes "Permanent Windows download. The same executable and update manifest are replaced by verified builds. In the app, use Settings > Check for updates." --prerelease
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          }
+          gh release upload rolling dist/CarScout.exe --repo $env:GITHUB_REPOSITORY --clobber
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          gh release upload rolling dist/update.json --repo $env:GITHUB_REPOSITORY --clobber
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }

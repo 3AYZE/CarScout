@@ -24,6 +24,9 @@ def _ensure_dependencies() -> bool:
     except Exception:
         pass
 
+    if getattr(sys, 'frozen', False):
+        return False
+
     python_exe = Path(sys.executable)
     if python_exe.name.lower() == "pythonw.exe":
         normal = python_exe.with_name("python.exe")
@@ -54,6 +57,19 @@ def _ensure_dependencies() -> bool:
         return False
 
 
+if getattr(sys, "frozen", False) and len(sys.argv) == 6 and sys.argv[1] == "--apply-update":
+    from app.updater import apply_update
+    try:
+        apply_update(sys.argv[2], sys.argv[3], int(sys.argv[4]), sys.argv[5])
+    except Exception as exc:
+        import tkinter as tk
+        from tkinter import messagebox
+        root = tk.Tk(); root.withdraw()
+        messagebox.showerror("CarScout update", str(exc), parent=root)
+        root.destroy()
+        raise SystemExit(1)
+    raise SystemExit(0)
+
 if not _ensure_dependencies():
     import tkinter as tk
     from tkinter import messagebox
@@ -69,4 +85,10 @@ if not _ensure_dependencies():
 from desktop_app import CarScoutApp
 
 if __name__ == "__main__":
-    CarScoutApp().mainloop()
+    app = CarScoutApp()
+    if "--smoke-test" in sys.argv:
+        app.after(750, app._on_close)
+    if len(sys.argv) == 3 and sys.argv[1] == "--updated-marker":
+        from app.updater import mark_ready
+        app.after(750, lambda: mark_ready(sys.argv[2]))
+    app.mainloop()

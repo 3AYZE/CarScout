@@ -24,10 +24,11 @@ from app.bundled_prices import TABLES, BASE_ONLY
 from app.vehicle_identity import normalize_model_trim, is_known_discontinued, MODEL_FAMILIES
 from app.evidence import merge, market_estimates, fresh, new_price_fresh
 from app.scoring import score, CURRENT_YEAR
-from app import store, bulk_catalog
+from app import store, bulk_catalog, updater
+from app.build_info import VERSION, BUILD
 
 APP_NAME = "CarScout Free"
-APP_VERSION = "0.26 Historical Pricing"
+APP_VERSION = VERSION + (f" · Build {BUILD}" if BUILD else " · Development")
 
 BG = "#F4F6F8"
 SURFACE = "#FFFFFF"
@@ -650,6 +651,8 @@ class CarScoutApp(tk.Tk):
         self.minsize(1180, 700)
         self.configure(bg=BG)
         self.protocol("WM_DELETE_WINDOW", self._on_close)
+        self._update_busy = False
+        self._update_cancel = threading.Event()
 
         store.init()
         self.provider = LiveInventoryProvider()
@@ -743,6 +746,33 @@ class CarScoutApp(tk.Tk):
                     self._catalog_sync_running = False
                     self.catalog_status_var.set(text)
                     self._schedule_score_refresh(600)
+                elif kind == "update_checked":
+                    _, result, token, error = event
+                    self._update_busy = False
+                    if error == "access":
+                        self._request_update_access()
+                    elif error:
+                        messagebox.showerror("CarScout update", error, parent=self)
+                    elif result is None:
+                        messagebox.showinfo("CarScout update", "You already have the latest available build.", parent=self)
+                    else:
+                        m, asset = result
+                        if messagebox.askyesno("CarScout update", f"Version {m['version']} (build {m['build']}) is available. Download and restart? Your saved cars and settings stay unchanged.", parent=self):
+                            self._download_app_update(m, asset, token)
+                elif kind == "update_downloaded":
+                    _, stage, m, error = event
+                    self._update_busy = False
+                    if error:
+                        messagebox.showerror("CarScout update", error, parent=self)
+                    else:
+                        try:
+                            updater.launch_helper(stage, m)
+                        except Exception as exc:
+                            import shutil
+                            shutil.rmtree(stage, ignore_errors=True)
+                            messagebox.showerror("CarScout update", str(exc), parent=self)
+                        else:
+                            self._on_close()
                 elif kind == "price_ref_done":
                     _, ref_key, payload = event
                     self._apply_price_reference_result(ref_key, payload)
@@ -768,6 +798,7 @@ class CarScoutApp(tk.Tk):
         except Exception:
             pass
         self._closing = True
+        self._update_cancel.set()
         self._catalog_cancel.set()
         self.search_cancel.set()
         self.search_token += 1
@@ -2410,6 +2441,45 @@ class CarScoutApp(tk.Tk):
             tree.focus("saved-0")
             update_actions()
 
+    def _check_app_update(self, token=None):
+        if self._update_busy:
+            messagebox.showinfo("CarScout update", "An update check or download is already running.", parent=self)
+            return
+        if not updater.available():
+            messagebox.showinfo("CarScout update", "Updates are available in the packaged Windows EXE. Source builds are updated through Git.", parent=self)
+            return
+        self._update_busy = True
+        token = os.environ.get("CARSCOUT_GITHUB_TOKEN", "") if token is None else token
+        def work():
+            try:
+                result = updater.check(token)
+                event = ("update_checked", result, token, None)
+            except updater.AccessRequired:
+                event = ("update_checked", None, "", "access")
+            except Exception as exc:
+                event = ("update_checked", None, "", str(exc)[:300])
+            self._ui_events.put(event)
+        threading.Thread(target=work, daemon=True, name="CarScoutUpdateCheck").start()
+
+    def _request_update_access(self):
+        token = simpledialog.askstring("Private update channel", "GitHub repository read access is required. Enter a fine-grained token with read-only Contents access to CarScout (not saved), or cancel.", show="*", parent=self)
+        if token and token.strip():
+            self._check_app_update(token.strip())
+
+    def _download_app_update(self, m, asset, token):
+        self._update_busy = True
+        def work():
+            try:
+                stage = updater.download(m, asset, token, self._update_cancel.is_set)
+                if self._update_cancel.is_set():
+                    import shutil
+                    shutil.rmtree(stage, ignore_errors=True)
+                    return
+                self._ui_events.put(("update_downloaded", stage, m, None))
+            except Exception as exc:
+                self._ui_events.put(("update_downloaded", None, m, str(exc)[:300]))
+        threading.Thread(target=work, daemon=True, name="CarScoutUpdateDownload").start()
+
     # ---------------- Settings ----------------
     def show_settings(self):
         self._capture_find_state()
@@ -2469,6 +2539,11 @@ class CarScoutApp(tk.Tk):
             store.set_setting("brand_preferences", self.brand_prefs)
             messagebox.showinfo("Settings", "Preferences saved locally.")
         ttk.Button(card, text="Save settings", style="Primary.TButton", command=save_settings).pack(anchor="w", pady=(14, 0))
+
+        updates = ttk.Frame(outer, style="Card.TFrame", padding=18); updates.pack(fill="x", pady=(14, 0))
+        ttk.Label(updates, text="App updates", background=SURFACE, foreground=TEXT, font=("Segoe UI", 12, "bold")).pack(anchor="w")
+        ttk.Label(updates, text=f"Installed version: {APP_VERSION}. Updates are optional and preserve saved cars and settings.", background=SURFACE, foreground=MUTED, wraplength=900).pack(anchor="w", pady=(4, 8))
+        ttk.Button(updates, text="Check for updates", command=self._check_app_update).pack(anchor="w")
 
         about = ttk.Frame(outer, style="Card.TFrame", padding=18); about.pack(fill="x", pady=(14, 20))
         ttk.Label(about, text="Desktop mode", background=SURFACE, foreground=TEXT, font=("Segoe UI", 12, "bold")).pack(anchor="w")
