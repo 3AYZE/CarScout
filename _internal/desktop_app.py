@@ -77,11 +77,22 @@ def number(v: Optional[float | int]) -> str:
 
 
 def state_text(v) -> str:
-    if v is None or (isinstance(v, str) and v.strip().lower() in {"", "unknown", "not available", "not found"}):
+    if v is None or (isinstance(v, str) and v.strip().lower() in {"", "unknown", "unverified", "not verified", "unavailable", "not available", "not found", "no data", "n/a"}):
         return "-"
     if isinstance(v, bool):
         return "Yes" if v else "No"
     return str(v)
+
+
+def displayed_value(v, b) -> str:
+    label=deal_value_label(v,b)
+    # Keep estimates internally, but only show supported comparative ratings.
+    return "-" if label=="Unverified" or label.startswith("Est. ") else label
+
+
+def displayable_msrp(value, confidence):
+    # A sourced base or close-match figure is data, not an unknown price.
+    return value if value is not None and value>0 and confidence in {"verified","close","model_base"} else None
 
 
 def listing_source_links(v: VehicleListing) -> dict[str, str]:
@@ -310,9 +321,9 @@ class CarCard(ttk.Frame):
         ttk.Label(verdict, text=f"Confidence {breakdown.confidence_score:.0f}%", style="Meta.TLabel").pack(side="right")
 
         hist = []
-        hist.append(f"{vehicle.owners} owner" + ("" if vehicle.owners == 1 else "s") if vehicle.owners is not None else "Owners unknown")
-        hist.append(f"{vehicle.accidents} reported accident" + ("" if vehicle.accidents == 1 else "s") if vehicle.accidents is not None else "Accidents unknown")
-        hist.append(f"{vehicle.title_status.title()} title" if vehicle.title_status != "unknown" else "Title unknown")
+        hist.append(f"{vehicle.owners} owner" + ("" if vehicle.owners == 1 else "s") if vehicle.owners is not None else "Owners: -")
+        hist.append(f"{vehicle.accidents} reported accident" + ("" if vehicle.accidents == 1 else "s") if vehicle.accidents is not None else "Accidents: -")
+        hist.append(f"{vehicle.title_status.title()} title" if vehicle.title_status != "unknown" else "Title: -")
         ttk.Label(self, text="  •  ".join(hist), style="Meta.TLabel").grid(row=3, column=1, sticky="w", pady=(8, 2))
 
         market_text = ""
@@ -325,9 +336,9 @@ class CarCard(ttk.Frame):
             else:
                 market_text = "Near estimated local market"
         else:
-            market_text = "Market comparison unavailable"
+            market_text = "Market comparison: -"
         ttk.Label(self, text=market_text, style="Meta.TLabel").grid(row=4, column=1, sticky="w", pady=(2, 0))
-        source_bits = [vehicle.source or "Unknown source", vehicle.dealer or "Dealer unknown"]
+        source_bits = [state_text(vehicle.source), state_text(vehicle.dealer)]
         if vehicle.availability_status:
             source_bits.append(vehicle.availability_status)
         ttk.Label(self, text="  •  ".join(source_bits), style="Meta.TLabel").grid(row=5, column=1, sticky="w", pady=(4, 0))
@@ -350,11 +361,11 @@ def sorted_vehicle_rows(rows, column, descending=False):
         v,b=row
         if column=="vehicle": return (v.year,v.make.casefold(),v.model.casefold(),v.trim.casefold())
         if column=="price": return v.price if v.price>0 else None
-        if column=="original_msrp": return v.original_msrp or None
-        if column=="latest_new": return v.latest_new_price or None
+        if column=="original_msrp": return displayable_msrp(v.original_msrp,v.original_msrp_confidence)
+        if column=="latest_new": return displayable_msrp(v.latest_new_price,v.latest_new_price_confidence)
         if column=="mileage": return v.mileage if v.mileage is not None and v.mileage>=0 else None
         if column=="verdict":
-            return {"Excellent":6,"Good":5,"Est. Good":4,"Fair":3,"Est. Fair":2,"Est. Poor":1,"Poor":0}.get(deal_value_label(v,b))
+            return {"Excellent":3,"Good":2,"Fair":1,"Poor":0}.get(displayed_value(v,b))
         return None
     known=[];missing=[]
     for row in rows:
@@ -456,7 +467,7 @@ class ResultsTable(ttk.Frame):
             self._original_price_text(v),
             self._latest_price_text(v),
             f"{number(v.mileage)} mi",
-            deal_value_label(v,b),
+            displayed_value(v,b),
         )
         self.tree.insert("", "end", iid=iid, values=values, tags=(tag,))
 
@@ -471,7 +482,7 @@ class ResultsTable(ttk.Frame):
         title = f"{v.year} {v.make} {v.model} {v.trim}".strip()
         self.tree.item(iid, values=(
             title, money(v.price), self._original_price_text(v), self._latest_price_text(v),
-            f"{number(v.mileage)} mi", deal_value_label(v,b),
+            f"{number(v.mileage)} mi", displayed_value(v,b),
         ), tags=(tag,))
         if iid in self.tree.selection() and hasattr(self.app, "selection_panel"):
             self.app.selection_panel.set_vehicle(v, b)
@@ -679,7 +690,8 @@ class SelectionPanel(ttk.Frame):
         else:
             state = self.app.price_reference_state(v)
             self.savings_var.set("-")
-        self.verdict_var.set(f"{deal_value_label(v,b)} · {b.purchase_score:.0f}/100")
+        label=displayed_value(v,b)
+        self.verdict_var.set("-" if label=="-" else f"{label} · {b.purchase_score:.0f}/100")
         self.verdict_label.configure(foreground=rec_color(b.recommendation))
         if "USED_TOO_CLOSE_TO_NEW" in b.reason_codes:
             reason = "Used price is too close to a comparable new-car reference for its mileage."
@@ -1013,9 +1025,9 @@ class CarScoutApp(tk.Tk):
             conf = v.latest_new_price_confidence
             year = v.latest_model_year
 
-        if value is not None:
+        if displayable_msrp(value,conf) is not None:
             if compact:
-                return ("From " if conf == "model_base" else "~" if conf in {"close", "unknown"} else "") + money(value)
+                return ("From " if conf == "model_base" else "~" if conf == "close" else "") + money(value)
             label = money(value)
             if kind in {"latest", "comparable", "new_equivalent"} and year:
                 label += f" ({year})"
@@ -2252,7 +2264,7 @@ class CarScoutApp(tk.Tk):
         rows.append(["Reliability"] + [f"{b.categories.get('Reliability', 0):.0f}/100" for b in bs])
         rows.append(["Ownership cost"] + [f"{b.categories.get('Ownership cost', 0):.0f}/100" for b in bs])
         rows.append(["Combined MPG"] + [state_text(v.mpg_combined) for v in cars])
-        rows.append(["Repairs"] + [f"{money(b.repair_low)}–{money(b.repair_high)}" if b.repair_high else "None listed" for b in bs])
+        rows.append(["Repairs"] + [f"{money(b.repair_low)}–{money(b.repair_high)}" if b.repair_high else "-" for b in bs])
         for r in rows: tree.insert("", "end", values=r)
         tree.pack(fill="both", expand=True)
 
@@ -2491,7 +2503,7 @@ class CarScoutApp(tk.Tk):
         box = self._section_box(parent, "History")
         self._kv(box, [
             ("Title", state_text(v.title_status).title()), ("Owners", state_text(v.owners)), ("Reported accidents", state_text(v.accidents)),
-            ("Accident severity", v.accident_severity.title()), ("Structural damage", state_text(v.structural_damage)),
+            ("Accident severity", state_text(v.accident_severity).title()), ("Structural damage", state_text(v.structural_damage)),
             ("Airbag deployment", state_text(v.airbag_deployment)), ("Rental / fleet", state_text(v.rental_or_fleet)),
         ])
         for conflict in v.history_conflicts:
@@ -2506,7 +2518,7 @@ class CarScoutApp(tk.Tk):
             total_high = issue.parts_high + issue.labor_high + issue.extras_high
             sub = ttk.Frame(box, style="Top.TFrame", padding=12); sub.pack(fill="x", pady=(0, 8))
             ttk.Label(sub, text=f"{issue.name}  •  {issue.status.title()}", background=SURFACE, foreground=TEXT, font=("Segoe UI", 10, "bold")).pack(anchor="w")
-            self._kv(sub, [("Estimated total", f"{money(total_low)}–{money(total_high)}" if total_high else "Not verified"), ("Difficulty", issue.difficulty), ("Urgency", issue.urgency), ("Safety critical", "Yes" if issue.safety_critical else "No")])
+            self._kv(sub, [("Estimated total", f"{money(total_low)}–{money(total_high)}" if total_high else "-"), ("Difficulty", issue.difficulty), ("Urgency", issue.urgency), ("Safety critical", "Yes" if issue.safety_critical else "No")])
             if issue.notes: ttk.Label(sub, text=issue.notes, background=SURFACE, foreground=MUTED, wraplength=720).pack(anchor="w", pady=(5, 0))
         if b.repair_high:
             ttk.Label(box, text=f"Effective purchase cost after listed repairs: {money(b.effective_cost_low)}–{money(b.effective_cost_high)}", background=SURFACE, foreground=TEXT, font=("Segoe UI", 10, "bold")).pack(anchor="w", pady=(6, 0))
@@ -2516,8 +2528,8 @@ class CarScoutApp(tk.Tk):
         self._kv(box, [
             ("Combined MPG", state_text(v.mpg_combined)), ("Fuel grade", state_text(v.fuel_grade)),
             ("Maintenance cost index", f"{v.maintenance_cost_index:.2f}× baseline" if v.maintenance_cost_index is not None else "-"),
-            ("Known/suspected repairs", f"{money(b.repair_low)}–{money(b.repair_high)}" if b.repair_high else "Cost unknown" if v.repair_issues else "None reported"),
-            ("Comparable used asking price", f"{money(v.local_market_value)} ({v.market_sample_count} peers)" if v.local_market_value else "Insufficient comparable listings"),
+            ("Known/suspected repairs", f"{money(b.repair_low)}–{money(b.repair_high)}" if b.repair_high else "-"),
+            ("Comparable used asking price", f"{money(v.local_market_value)} ({v.market_sample_count} peers)" if v.local_market_value else "-"),
             ("Effective purchase cost", f"{money(b.effective_cost_low)}–{money(b.effective_cost_high)}"),
         ])
         note = self._section_box(parent, "Interpretation")

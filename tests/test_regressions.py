@@ -658,8 +658,8 @@ def test_audited_price_replaces_old_owned_cache(catalog):
 
 def test_click_sort_numeric_missing_last():
     from desktop_app import sorted_vehicle_rows
-    a=car(id="a",price=9000,mileage=70000,original_msrp=20000)
-    b=car(id="b",price=25000,mileage=9000,original_msrp=40000)
+    a=car(id="a",price=9000,mileage=70000,original_msrp=20000,original_msrp_confidence="verified")
+    b=car(id="b",price=25000,mileage=9000,original_msrp=40000,original_msrp_confidence="verified")
     c=car(id="c",price=12000,mileage=30000,original_msrp=None)
     rows=[(v,score(v,SearchFilters())) for v in (a,b,c)]
     assert [v.id for v,_ in sorted_vehicle_rows(rows,"price")]==["a","c","b"]
@@ -693,3 +693,22 @@ def test_historical_value_is_estimate():
 def test_revision9_screenshot_coverage(catalog,year,make,model,trim,drive,fuel,amount):
     from app import owned_catalog as oc
     assert oc.lookup(car(year=year,make=make,model=model,trim=trim,drivetrain=drive,fuel_type=fuel))["original_msrp"]==amount
+
+
+def test_unknown_display_is_dash():
+    from desktop_app import state_text, displayed_value, displayable_msrp, sorted_vehicle_rows
+    from types import SimpleNamespace
+    b=SimpleNamespace(excluded=False,recommendation="VERIFY HISTORY",repair_high=0)
+    v=car(year=2022,price=18000,mileage=30000,original_msrp=35000,original_msrp_confidence="verified")
+    assert displayed_value(v,b)=="-"
+    v.original_msrp_confidence="unknown"
+    assert displayed_value(v,b)=="-"
+    assert displayable_msrp(35000,"unknown") is None
+    assert displayable_msrp(None,"verified") is None
+    assert displayable_msrp(35000,"close")==35000
+    assert displayable_msrp(35000,"model_base")==35000
+    assert state_text("Unverified")=="-" and state_text(None)=="-"
+    assert state_text(False)=="No" and state_text(0)=="0"
+    other=car(id="known",original_msrp=20000,original_msrp_confidence="verified")
+    for reverse in (False,True):
+        assert sorted_vehicle_rows([(v,b),(other,b)],"original_msrp",reverse)[0][0].id=="known"
