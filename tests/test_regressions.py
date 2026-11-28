@@ -565,3 +565,27 @@ def test_screenshot_revision5(catalog,year,make,model,trim,drive,fuel,amount,con
 def test_revision5_seed_contains_revision4(catalog):
     from app import owned_catalog as oc
     assert oc.stats()>=512
+
+
+@pytest.mark.parametrize("year,make,model,trim,drive,fuel,amount,confidence",[
+    (2024,"Jeep","Wrangler","Unlimited Willys 4xe","4WD","Plug-in hybrid",54735,"verified"),
+    (2024,"Jeep","Wrangler","Unlimited Rubicon X 4xe","4WD","Plug-in hybrid",69085,"verified"),
+    (2025,"Jeep","Wrangler","Unlimited Willys 4xe","4WD","Plug-in hybrid",55435,"close"),
+    (2024,"Cadillac","XT4","Premium Luxury AWD","AWD","Gasoline",43995,"close"),
+    (2022,"Chrysler","Pacifica","Touring L AWD","AWD","Gasoline",44120,"close"),
+    (2024,"Chrysler","Pacifica","Touring L FWD","FWD","Gasoline",41805,"close"),
+    (2025,"Nissan","Pathfinder","SL FWD","FWD","Gasoline",43260,"verified"),
+    (2026,"Nissan","Pathfinder","Rock Creek 4WD","4WD","Gasoline",45090,"verified"),
+    (2023,"Subaru","Crosstrek","Sport","AWD","Gasoline",27995,"verified"),
+    (2023,"Volkswagen","Jetta","SEL","FWD","Gasoline",28385,"close"),
+    (2025,"Lexus","NX","350h Premium","AWD","Hybrid",46850,"verified"),
+])
+def test_catalog_revision6(catalog,year,make,model,trim,drive,fuel,amount,confidence):
+    from app import owned_catalog as oc
+    result=oc.lookup(car(year=year,make=make,model=model,trim=trim,drivetrain=drive,fuel_type=fuel))
+    assert result["original_msrp"]==amount
+    assert result["original_msrp_confidence"]==confidence
+
+def test_catalog_revision6_count(catalog):
+    from app import owned_catalog as oc
+    assert oc.stats()>=655

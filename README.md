@@ -64,3 +64,7 @@ Owned catalog revision 3 contains 297 records (+85), covering additional Honda A
 ## v0.33 — Screenshot catalog expansion and bundled data refresh
 
 Catalog revision 5 contains 512 MSRP records (+85 sourced configurations). Includes all revision 4 records directly in the executable, so users without private GitHub credentials can use the new catalog offline. Adds narrow listing aliases for Wrangler Unlimited 4xe, Civic Si, CR-V hybrid trim ordering, duplicated GLA and transmission/drivetrain suffixes for selected Toyota/Mazda listings. Prices are published snapshots, not VIN-specific factory sticker totals. Missing configurations remain unverified; cab/engine/body variants are not stripped indiscriminately.
+
+## v0.34 — Catalog revision 6
+
+655 owned MSRP records, adding 143 source-linked configurations across Jeep, Audi, Chrysler, Cadillac, Land Rover, Nissan, Subaru, Volkswagen and Lexus. Manufacturer launch tables and explicitly differentiated trim references are used; Audi Club reproduced tables and other secondary sources remain approximate. Destination charges are excluded where confirmed, with explicit subtraction noted for Lexus NX and Jetta. No paid dependencies. Existing 512 records retained, with new catalog bundled offline.
