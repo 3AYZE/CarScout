@@ -28,7 +28,7 @@ def key(s):
 
 def drive(s):
     k=key(s)
-    return {'frontwheeldrive':'fwd','rearwheeldrive':'rwd','allwheeldrive':'awd','fourwheeldrive':'4wd','4x4':'4wd','2wd':'','4wheeldrive':'4wd','allwheel':'awd','shawd':'awd','quattro':'awd'}.get(k,k if k in ('fwd','rwd','awd','4wd') else '')
+    return {'frontwheeldrive':'fwd','rearwheeldrive':'rwd','allwheeldrive':'awd','fourwheeldrive':'4wd','4x4':'4wd','2wd':'','4wheeldrive':'4wd','allwheel':'awd','shawd':'awd','quattro':'awd','4motion':'awd','4matic':'awd','sawc':'awd'}.get(k,k if k in ('fwd','rwd','awd','4wd') else '')
 
 def price(s):
     try:
@@ -60,7 +60,7 @@ def configuration_fuel(model, trim, engine=''):
     return ''
 
 def trim_drive(s):
-    m=re.search(r'\b(AWD|FWD|RWD|4WD|4x4|quattro|SH-AWD)\s*$',str(s),re.I)
+    m=re.search(r'\b(AWD|FWD|RWD|4WD|4x4|quattro|SH-AWD|4MOTION|4MATIC|S-AWC)\s*$',str(s),re.I)
     return drive(m.group(1)) if m else ''
 
 def record(year, make, model, trim, drivetrain, amount, source, url, fuel=''):
@@ -206,7 +206,7 @@ def stats():
 def _choose(rows, trim, drivetrain, model='', engine=''):
     d=drive(drivetrain) or trim_drive(trim)
     def trimkey(s):
-        return key(re.sub(r'\s+(?:AWD|FWD|RWD|4WD|4x4|quattro|SH-AWD)$','',str(s),flags=re.I))
+        return key(re.sub(r'\s+(?:AWD|FWD|RWD|4WD|4x4|quattro|SH-AWD|4MOTION|4MATIC|S-AWC)$','',str(s),flags=re.I))
     t=trimkey(trim)
     wanted=configuration_fuel(model,trim,engine)
     def fuel(r): return (r[8] if len(r)>8 else '') or variant(r[2]+' '+r[3])

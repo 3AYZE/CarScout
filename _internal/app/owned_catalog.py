@@ -102,7 +102,7 @@ def lookup(v):
         r,conf=bc._choose(candidates,trim,v.drivetrain,model,v.fuel_type or v.engine)
         if r:
             # Unknown destination basis is still a published MSRP snapshot, not an OTD quote.
-            return r,"verified" if conf=="close" else conf
+            return r,("close" if r[13].startswith("secondary MSRP reference") else "verified") if conf=="close" else conf
         if candidates: return None,"unknown"
         wanted=bc.configuration_fuel(model,trim,v.fuel_type or v.engine)
         base=[r for r in years.get(y,[]) if r[9]=="model_base" and wanted in ("","ice") and not v.drivetrain]
@@ -118,7 +118,7 @@ def lookup(v):
                 if r: options.append((bc.PRICE_RANK[conf],y,r,conf))
         if options:
             _,y,r,conf=max(options,key=lambda x:(x[0],x[1]))
-            out.update(latest_new_price=r[5],latest_model_year=y,latest_model_trim=f"{r[2]} {r[3]} {r[4]}".strip(),latest_new_price_source=r[6],latest_new_price_source_url=r[7],latest_new_price_confidence=conf,latest_model_match="close" if conf=="verified" else "approximate")
+            out.update(latest_new_price=r[5],latest_model_year=y,latest_model_trim=f"{r[2]} {r[3]} {r[4]}".strip(),latest_new_price_source=r[6],latest_new_price_source_url=r[7],latest_new_price_confidence=conf,latest_model_match="close" if conf in ("verified","close") else "approximate")
     if out: out.update(catalog_match="carscout_owned",status="bundled")
     return out
 

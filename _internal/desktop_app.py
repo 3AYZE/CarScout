@@ -667,7 +667,8 @@ class CarScoutApp(tk.Tk):
         self._update_status = tk.StringVar(value="Ready to check for updates.")
 
         store.init()
-        self.theme=store.get_setting("theme","light")
+        self.theme=store.get_setting("theme","dark")
+        if self.theme not in ("light","dark"): self.theme="dark"
         set_palette(self.theme)
         self.configure(bg=BG)
         self.provider = LiveInventoryProvider()

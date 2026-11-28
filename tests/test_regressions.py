@@ -475,10 +475,11 @@ def test_preview_layout_and_theme_windows(catalog):
             after=(app.winfo_width(),app.winfo_height(),app.preview_host.winfo_width(),app.results_table.winfo_width())
             assert after==before
             p.clear();app.update_idletasks()
+        assert app.theme=="dark" and app.cget("bg")==DARK["BG"]
+        app._change_theme("light")
+        assert app.cget("bg")==LIGHT["BG"] and store.get_setting("theme")=="light"
         app._change_theme("dark");app.update_idletasks()
         assert app.cget("bg")==DARK["BG"] and store.get_setting("theme")=="dark"
-        app._change_theme("light")
-        assert app.cget("bg")==LIGHT["BG"]
     finally:
         app._on_close()
 
@@ -516,3 +517,27 @@ def test_owned_catalog_download_validation(catalog,monkeypatch):
     payload["sha"]="0"*40
     with pytest.raises(ValueError,match="checksum"): oc.sync("test-read-token")
     assert oc.stats()==len(rows)-1
+
+
+@pytest.mark.parametrize("year,make,model,trim,drive,fuel,amount,confidence",[
+    (2025,"Honda","Accord","SE","FWD","Gasoline",30560,"verified"),
+    (2026,"Honda","HR-V","Sport AWD","AWD","Gasoline",29500,"verified"),
+    (2025,"INFINITI","QX60","PURE","FWD","Gasoline",50200,"verified"),
+    (2024,"Volkswagen","Tiguan","S FWD","FWD","Gasoline",28880,"close"),
+    (2023,"Volkswagen","Tiguan","SE 4MOTION","AWD","Gasoline",32080,"close"),
+    (2022,"Volkswagen","Taos","SE 4MOTION","","Gasoline",29345,"close"),
+    (2024,"Toyota","RAV4","Hybrid XLE Premium","AWD","Hybrid",36125,"close"),
+    (2025,"Mitsubishi","Eclipse Cross","SE","AWD","Gasoline",30145,"verified"),
+    (2026,"Nissan","Kicks","SV FWD","FWD","Gasoline",24470,"verified"),
+    (2026,"Honda","Civic","Sport Hybrid","FWD","Hybrid",29395,"verified"),
+])
+def test_screenshot_catalog_coverage(catalog,year,make,model,trim,drive,fuel,amount,confidence):
+    from app import owned_catalog as oc
+    r=oc.lookup(car(year=year,make=make,model=model,trim=trim,drivetrain=drive,fuel_type=fuel))
+    assert r["original_msrp"]==amount
+    assert r["original_msrp_confidence"]==confidence
+
+def test_unknown_trim_remains_starting_price(catalog):
+    from app import owned_catalog as oc
+    r=oc.lookup(car(year=2026,make="Honda",model="Civic",trim="",drivetrain="",fuel_type=""))
+    assert r["original_msrp"]==24695 and r["original_msrp_confidence"]=="model_base"
