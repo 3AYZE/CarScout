@@ -168,7 +168,7 @@ def _replace_when_free(src, dst, timeout=45):
                 raise
             time.sleep(0.25)
 
-def apply_update(target, stage, size, digest, spawn=_spawn, timeout=60):
+def apply_update(target, stage, size, digest, spawn=_spawn, timeout=60, smoke=False):
     """Called from a separate frozen helper after the original app closes."""
     target, stage = Path(target).resolve(), Path(stage).resolve()
     if stage.parent != target.parent or not stage.name.startswith(".carscout-update-") or target.suffix.lower() != ".exe":
@@ -180,7 +180,7 @@ def apply_update(target, stage, size, digest, spawn=_spawn, timeout=60):
     _replace_when_free(target, backup)
     try:
         os.replace(new, target)
-        process = spawn([target, "--updated-marker", marker])
+        process = spawn([target, "--updated-marker", marker] + (["--smoke-test"] if smoke else []))
         deadline = time.monotonic() + timeout
         while time.monotonic() < deadline:
             if marker.is_file():

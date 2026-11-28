@@ -653,6 +653,7 @@ class CarScoutApp(tk.Tk):
         self.protocol("WM_DELETE_WINDOW", self._on_close)
         self._update_busy = False
         self._update_cancel = threading.Event()
+        self._update_status = tk.StringVar(value="Ready to check for updates.")
 
         store.init()
         self.provider = LiveInventoryProvider()
@@ -749,6 +750,7 @@ class CarScoutApp(tk.Tk):
                 elif kind == "update_checked":
                     _, result, token, error = event
                     self._update_busy = False
+                    self._update_status.set("Check complete." if not error else "Update check could not complete.")
                     if error == "access":
                         self._request_update_access()
                     elif error:
@@ -762,6 +764,7 @@ class CarScoutApp(tk.Tk):
                 elif kind == "update_downloaded":
                     _, stage, m, error = event
                     self._update_busy = False
+                    self._update_status.set("Download failed." if error else "Verified download. Restarting…")
                     if error:
                         messagebox.showerror("CarScout update", error, parent=self)
                     else:
@@ -2449,6 +2452,7 @@ class CarScoutApp(tk.Tk):
             messagebox.showinfo("CarScout update", "Updates are available in the packaged Windows EXE. Source builds are updated through Git.", parent=self)
             return
         self._update_busy = True
+        self._update_status.set("Checking GitHub for updates…")
         token = os.environ.get("CARSCOUT_GITHUB_TOKEN", "") if token is None else token
         def work():
             try:
@@ -2468,6 +2472,7 @@ class CarScoutApp(tk.Tk):
 
     def _download_app_update(self, m, asset, token):
         self._update_busy = True
+        self._update_status.set("Downloading and verifying update…")
         def work():
             try:
                 stage = updater.download(m, asset, token, self._update_cancel.is_set)
@@ -2544,6 +2549,7 @@ class CarScoutApp(tk.Tk):
         ttk.Label(updates, text="App updates", background=SURFACE, foreground=TEXT, font=("Segoe UI", 12, "bold")).pack(anchor="w")
         ttk.Label(updates, text=f"Installed version: {APP_VERSION}. Updates are optional and preserve saved cars and settings.", background=SURFACE, foreground=MUTED, wraplength=900).pack(anchor="w", pady=(4, 8))
         ttk.Button(updates, text="Check for updates", command=self._check_app_update).pack(anchor="w")
+        ttk.Label(updates, textvariable=self._update_status, background=SURFACE, foreground=MUTED).pack(anchor="w", pady=(6, 0))
 
         about = ttk.Frame(outer, style="Card.TFrame", padding=18); about.pack(fill="x", pady=(14, 20))
         ttk.Label(about, text="Desktop mode", background=SURFACE, foreground=TEXT, font=("Segoe UI", 12, "bold")).pack(anchor="w")

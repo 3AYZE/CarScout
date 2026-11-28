@@ -57,10 +57,10 @@ def _ensure_dependencies() -> bool:
         return False
 
 
-if getattr(sys, "frozen", False) and len(sys.argv) == 6 and sys.argv[1] == "--apply-update":
+if getattr(sys, "frozen", False) and len(sys.argv) in (6, 7) and sys.argv[1] == "--apply-update":
     from app.updater import apply_update
     try:
-        apply_update(sys.argv[2], sys.argv[3], int(sys.argv[4]), sys.argv[5])
+        apply_update(sys.argv[2], sys.argv[3], int(sys.argv[4]), sys.argv[5], smoke="--smoke-test" in sys.argv[6:])
     except Exception as exc:
         import tkinter as tk
         from tkinter import messagebox
@@ -87,8 +87,12 @@ from desktop_app import CarScoutApp
 if __name__ == "__main__":
     app = CarScoutApp()
     if "--smoke-test" in sys.argv:
-        app.after(750, app._on_close)
-    if len(sys.argv) == 3 and sys.argv[1] == "--updated-marker":
+        from app import bulk_catalog
+        if sum(bulk_catalog.stats().values()) < 700:
+            app._on_close()
+            raise SystemExit("Bundled catalog is missing or incomplete")
+        app.after(1800, app._on_close)
+    if len(sys.argv) in (3, 4) and sys.argv[1] == "--updated-marker":
         from app.updater import mark_ready
         app.after(750, lambda: mark_ready(sys.argv[2]))
     app.mainloop()
