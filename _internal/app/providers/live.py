@@ -14,7 +14,8 @@ from .browser_fetch import HybridFetcher
 from .web_import import parse_listing_html, _history_from_text
 from ..evidence import merge, disclosed_issues
 from ..models import SearchFilters, VehicleListing
-from ..vehicle_identity import split_vehicle_title
+from ..vehicle_identity import split_vehicle_title, normalize_model_trim
+from ..vehicle_options import selection_reasons, discovery_keyword, SPORT_TARGETS
 
 UA = {
     "User-Agent": (
@@ -183,6 +184,8 @@ def _cheap_matches(v: VehicleListing, f: SearchFilters) -> bool:
         return False
     if f.radius_miles is not None and v.distance_miles is not None and v.distance_miles > f.radius_miles:
         return False
+    if selection_reasons(v,f):
+        return False
     q = (f.query or "").strip().lower()
     if q and q not in f"{v.year} {v.make} {v.model} {v.trim} {v.engine}".lower():
         return False
@@ -224,6 +227,16 @@ class TrueCarProvider(ListingProvider):
 
     def search_url(self, f: SearchFilters, page: int = 1) -> str:
         seg = [self.base, "used-cars-for-sale", "listings"]
+        def slug(x): return re.sub(r"[^a-z0-9]+","-",x.lower()).strip("-")
+        if len(f.makes)==1:
+            seg.append(slug(f.makes[0]))
+            if len(f.models)==1:
+                model=f.models[0]
+                # TrueCar uses the parent marketing family for some performance trims.
+                model={"Ranger Raptor":"Ranger","Bronco Raptor":"Bronco","F-150 Raptor":"F-150","Civic Type R":"Civic","Civic Si":"Civic","GR Supra":"Supra"}.get(model,model)
+                seg.append(slug(model))
+        elif f.body_style in {"Coupe","Convertible","Sedan","Hatchback","Wagon","Truck","Minivan","Van","SUV / Crossover"}:
+            seg.append("body-"+{"SUV / Crossover":"suv"}.get(f.body_style,slug(f.body_style)))
         if f.max_price is not None:
             seg.append(f"price-below-{int(f.max_price)}")
         location = _slug_location(f.location)
@@ -299,6 +312,16 @@ class TrueCarProvider(ListingProvider):
                 title = aria or link_text
                 title = re.sub(r"^View details for\s+", "", title, flags=re.I)
             year, make, model, trim = _vehicle_title_parts(title)
+            # TrueCar headings frequently omit trim; the matching detail link
+            # includes it. Do not use the whole card's feature text as a trim.
+            for link in card.select('a[href*="/used-cars-for-sale/listing/"]'):
+                label=link.get("aria-label") or link.get_text(" ",strip=True)
+                if not re.search(r"^View details for\s+",label,re.I): continue
+                detail=re.sub(r"^View details for\s+","",label,flags=re.I).replace(","," ")
+                dy,dm,dn,dt=_vehicle_title_parts(detail)
+                if dy==year and dm==make and (dn==model or dn.startswith(model+" ")) and (dt or dn!=model):
+                    model,trim=dn,dt
+                    break
             if year is None or make == "Unknown" or model == "Unknown":
                 continue
 
@@ -372,12 +395,20 @@ class TrueCarProvider(ListingProvider):
         total_pages: int | None = None
         self.last_fetch_modes = set()
 
-        for page in _rotating_pages(self.refresh_cycle, self.page_limit):
+        pages=_rotating_pages(self.refresh_cycle,self.page_limit)
+        # A broad sports search otherwise samples only everyday inventory.
+        targeted=filters.vehicle_category=="Sports / Performance" and not filters.models and filters.body_style=="Any" and not filters.query
+        targets=[x for x in SPORT_TARGETS if not filters.makes or x[0] in filters.makes] if targeted else []
+        for i,page in enumerate(pages):
             if cancel_event is not None and cancel_event.is_set():
                 break
-            if total_pages is not None and page > total_pages:
-                continue
-            url = self.search_url(filters, page)
+            if targets:
+                make,model=targets[(self.refresh_cycle*self.page_limit+i)%len(targets)]
+                url=self.search_url(filters.model_copy(update={"makes":[make],"models":[model]}),1 if len(targets)>1 else page)
+            else:
+                if total_pages is not None and page > total_pages:
+                    continue
+                url = self.search_url(filters, page)
             result = self.fetcher.fetch(url, expected_markers=("VIN:", "/used-cars-for-sale/listing/"))
             self.last_fetch_modes.add(result.mode)
             items, reported_pages = self._parse_search_page(result.html, url)
@@ -434,8 +465,9 @@ class CarsComProvider(ListingProvider):
             params["mileage_max"] = f.max_mileage
         if f.radius_miles is not None:
             params["maximum_distance"] = f.radius_miles
-        if f.query:
-            params["keyword"] = f.query
+        keyword=discovery_keyword(f)
+        if keyword:
+            params["keyword"] = keyword
         return f"{self.base}{path}?{urlencode(params)}"
 
     def _parse_search_page(self, html: str, search_url: str) -> list[VehicleListing]:
@@ -552,8 +584,9 @@ class AutoTraderProvider(ListingProvider):
             params["mileage"] = f.max_mileage
         if f.min_price is not None:
             params["minPrice"] = f.min_price
-        if f.query:
-            params["keywordPhrases"] = f.query
+        keyword=discovery_keyword(f)
+        if keyword:
+            params["keywordPhrases"] = keyword
         return f"{self.base}{path}?{urlencode(params)}"
 
     def _parse_search_page(self, html: str, search_url: str) -> list[VehicleListing]:
@@ -692,7 +725,7 @@ class WebDiscoveryProvider(ListingProvider):
         return any(h in text for h in ("vehicle", "vehicledetail", "inventory", "used-", "cars-for-sale", "listing", "details"))
 
     def _query(self, f: SearchFilters) -> str:
-        bits = ["local dealer used car inventory", f.location, f.query]
+        bits = ["local dealer used car inventory", f.location, discovery_keyword(f)]
         if f.min_year is not None:
             bits.append(f"{f.min_year} or newer")
         if f.max_price is not None:

@@ -55,6 +55,8 @@ class VehicleListing(BaseModel):
     engine: str = ""
     transmission: str = ""
     drivetrain: str = ""
+    body_style: str = ""
+    fuel_type: str = ""
     reliability: Optional[float] = None
     maintenance_cost_index: Optional[float] = None
     local_market_value: Optional[int] = None
@@ -94,6 +96,11 @@ class SearchFilters(BaseModel):
     max_mileage: Optional[int] = None
     makes: list[str] = Field(default_factory=list)
     models: list[str] = Field(default_factory=list)
+    body_style: str = "Any"
+    vehicle_category: str = "Any"
+    fuel_type: str = "Any"
+    drivetrain: str = "Any"
+    transmission: str = "Any"
     max_owners: Optional[int] = None
     max_accidents: Optional[int] = None
     clean_title_only: bool = False

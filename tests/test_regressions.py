@@ -352,3 +352,55 @@ def test_historical_hrv_and_k5():
     from app.bundled_prices import lookup
     assert lookup(car(year=2024,model="HR-V",trim="Sport",drivetrain="AWD"))["original_msrp"]==27150
     assert lookup(car(year=2025,make="Kia",model="K5",trim="GT-Line",drivetrain="AWD"))["original_msrp"]==29590
+
+
+@pytest.mark.parametrize("make,model,trim,category,match",[
+    ("Ford","Mustang","GT","Sports / Performance",True),
+    ("Honda","Civic","Sport","Sports / Performance",False),
+    ("Honda","Civic","Type R","Sports / Performance",True),
+    ("Ferrari","Roma","","Sports / Performance",True),
+    ("Lamborghini","Urus","","Sports / Performance",False),
+    ("Porsche","911","Carrera","Luxury",True),
+    ("Toyota","4Runner","TRD Pro","Off-road",True),
+    ("Honda","Odyssey","","Family",True),
+    ("Nissan","Sentra","SV","Economy",True),
+])
+def test_category_options(make,model,trim,category,match):
+    from app.vehicle_options import category_matches
+    assert category_matches(car(make=make,model=model,trim=trim),category)==match
+
+def test_selection_filters_apply_in_live_and_scoring():
+    from app.providers.live import _cheap_matches
+    v=car(make="Ford",model="Mustang",trim="GT Coupe Manual",drivetrain="RWD",engine="Gasoline")
+    f=SearchFilters(makes=["Ford"],models=["Mustang"],vehicle_category="Sports / Performance",body_style="Coupe",fuel_type="Gasoline",drivetrain="RWD",transmission="Manual")
+    assert _cheap_matches(v,f) and not score(v,f).excluded
+    for field,value in [("makes",["Honda"]),("models",["Ranger"]),("body_style","Truck"),("fuel_type","Electric"),("drivetrain","AWD"),("transmission","Automatic")]:
+        bad=f.model_copy(update={field:value})
+        assert not _cheap_matches(v,bad) and score(v,bad).excluded
+
+def test_unknown_options_do_not_match_explicit_filter():
+    from app.vehicle_options import selection_reasons,body_style,fuel_type
+    v=car(model="Civic",trim="",engine="",drivetrain="",transmission="")
+    assert body_style(v)=="" and fuel_type(v)==""
+    assert not selection_reasons(v,SearchFilters())
+    assert len(selection_reasons(v,SearchFilters(fuel_type="Gasoline",transmission="Manual",body_style="Sedan")))==3
+
+def test_expanded_models_and_brand_aliases():
+    assert split_vehicle_title("2024 Ferrari 296 GTB")== (2024,"Ferrari","296 GTB","")
+    assert split_vehicle_title("2023 Rolls-Royce Ghost")== (2023,"Rolls-Royce","Ghost","")
+    assert split_vehicle_title("2023 Toyota GR Supra 3.0")== (2023,"Toyota","GR Supra","3.0")
+
+def test_targeted_source_urls():
+    from app.providers.live import TrueCarProvider, CarsComProvider, AutoTraderProvider
+    f=SearchFilters(location="Las Vegas, NV",makes=["Ford"],models=["Mustang"],max_price=20000)
+    assert "/listings/ford/mustang/price-below-20000/location-las-vegas-nv/" in TrueCarProvider().search_url(f)
+    assert "/listings/body-coupe/location-las-vegas-nv/" in TrueCarProvider().search_url(SearchFilters(location=f.location,body_style="Coupe"))
+    assert "Ford+Mustang" in CarsComProvider().search_url(f)
+    assert "Ford+Mustang" in AutoTraderProvider().search_url(f)
+
+def test_fresh_default_preferences_are_neutral(catalog):
+    from desktop_app import CarScoutApp,DEFAULT_BRAND_PREFS
+    store.init()
+    state=CarScoutApp._default_find_state(None)
+    assert state["location"]=="" and state["make"]=="Any" and state["rank"]=="Best overall"
+    assert len(DEFAULT_BRAND_PREFS)>=50 and set(DEFAULT_BRAND_PREFS.values())=={"neutral"}

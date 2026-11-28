@@ -3,6 +3,7 @@ from datetime import date
 from .evidence import fresh, new_price_fresh
 from .bulk_catalog import current_year_valid
 from .vehicle_identity import reference_variant_compatible
+from .vehicle_options import selection_reasons
 from .models import VehicleListing, SearchFilters, ScoreBreakdown
 
 CURRENT_YEAR = date.today().year
@@ -42,8 +43,7 @@ def hard_filter_reasons(v: VehicleListing, f: SearchFilters) -> list[str]:
     if f.min_year is not None and v.year < f.min_year: r.append("Too old")
     if f.max_year is not None and v.year > f.max_year: r.append("Too new")
     if f.max_mileage is not None and v.mileage > f.max_mileage: r.append("Over mileage limit")
-    if f.makes and v.make.lower() not in {x.lower() for x in f.makes}: r.append("Make not selected")
-    if f.models and v.model.lower() not in {x.lower() for x in f.models}: r.append("Model not selected")
+    r.extend(selection_reasons(v,f))
     if f.max_owners is not None:
         if v.owners is None:
             if f.verified_history_only: r.append("Owner history unknown")

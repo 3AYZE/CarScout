@@ -21,7 +21,8 @@ from app.providers.web_import import import_listing
 from app.providers.price_reference import PriceReferenceEngine, apply_reference, reference_key
 from app.research_catalog import catalog_key, market_key
 from app.bundled_prices import TABLES, BASE_ONLY
-from app.vehicle_identity import normalize_model_trim, is_known_discontinued, MODEL_FAMILIES
+from app.vehicle_identity import normalize_model_trim, is_known_discontinued, MODEL_FAMILIES, known_models, canonical_make
+from app.vehicle_options import BODY_OPTIONS, CATEGORY_OPTIONS, FUEL_OPTIONS, DRIVE_OPTIONS, TRANSMISSION_OPTIONS, OPTION_FIELDS, body_style, fuel_type, drivetrain, transmission
 from app.evidence import merge, market_estimates, fresh, new_price_fresh
 from app.scoring import score, CURRENT_YEAR, deal_value_label, comparable_reference
 from app import store, bulk_catalog, updater
@@ -567,7 +568,8 @@ class SelectionPanel(ttk.Frame):
         self.breakdown = b
         self.title_var.set(f"{v.year} {v.make} {v.model} {v.trim}".strip())
         subtitle = " • ".join(x for x in [v.engine, v.drivetrain, v.transmission] if x) or (v.dealer or "Vehicle listing")
-        self.sub_var.set(subtitle)
+        attributes=" · ".join(x for x in (body_style(v),fuel_type(v),drivetrain(v),transmission(v)) if x)
+        self.sub_var.set(attributes or subtitle)
         self.photo.load(v.image_url)
         owners = "Owners: -" if v.owners is None else f"{v.owners} owner" + ("" if v.owners == 1 else "s")
         accidents = "Accidents: -" if v.accidents is None else ("No reported accidents" if v.accidents == 0 else f"{v.accidents} reported accident(s)")
@@ -699,7 +701,7 @@ class CarScoutApp(tk.Tk):
         self._search_cycles: dict[str, int] = {}
         self._last_refresh_new_count = 0
         self.brand_prefs = store.get_setting("brand_preferences", DEFAULT_BRAND_PREFS.copy())
-        self.use_brand_prefs = store.get_setting("use_brand_preferences", True)
+        self.use_brand_prefs = store.get_setting("use_brand_preferences", False)
 
         self._style()
         self._shell()
@@ -1168,12 +1170,13 @@ class CarScoutApp(tk.Tk):
         # _load_persisted_find_state; nothing restrictive is silently enabled.
         return {
             "query": "",
-            "location": str(store.get_setting("search_location", "Las Vegas, NV")),
+            "location": str(store.get_setting("search_location", "")),
             "radius": str(store.get_setting("search_radius", "50")),
             "min_price": "", "max_price": "", "min_year": "", "max_mileage": "",
             "min_mpg": "", "clean_title": False, "no_structural": False,
             "allow_fleet": True, "max_acc": "Any", "max_owners": "Any",
-            "verified_history": False, "rank": "Best for you",
+            "verified_history": False, "rank": "Best overall",
+            "make": "Any", "model": "Any", **{k:"Any" for k in OPTION_FIELDS},
         }
 
     def _load_persisted_find_state(self) -> dict:
@@ -1194,7 +1197,7 @@ class CarScoutApp(tk.Tk):
         store.set_setting(FILTER_STATE_SETTING, dict(self.find_state))
         # Keep the legacy location/radius keys in sync for source adapters and users
         # upgrading from older CarScout builds.
-        store.set_setting("search_location", self.find_state.get("location", "Las Vegas, NV"))
+        store.set_setting("search_location", self.find_state.get("location", ""))
         store.set_setting("search_radius", self.find_state.get("radius", "50"))
 
     def _schedule_filter_persist(self, *_args):
@@ -1225,6 +1228,7 @@ class CarScoutApp(tk.Tk):
             self.max_price_var, self.min_year_var, self.max_mileage_var, self.min_mpg_var,
             self.clean_title_var, self.no_structural_var, self.allow_fleet_var,
             self.verified_history_var, self.max_acc_var, self.max_owners_var, self.rank_var,
+            self.make_var,self.model_var,*self.option_vars.values(),
         ]
         for var in vars_to_watch:
             try:
@@ -1249,6 +1253,8 @@ class CarScoutApp(tk.Tk):
             "max_mileage": self.max_mileage_var.get(), "min_mpg": self.min_mpg_var.get(),
             "max_acc": self.max_acc_var.get(), "max_owners": self.max_owners_var.get(),
             "rank": self.rank_var.get(),
+            "make": self.make_var.get(), "model": self.model_var.get(),
+            **{k:v.get() for k,v in self.option_vars.items()},
             "clean_title": bool(self.clean_title_var.get()),
             "no_structural": bool(self.no_structural_var.get()),
             "allow_fleet": bool(self.allow_fleet_var.get()),
@@ -1269,14 +1275,17 @@ class CarScoutApp(tk.Tk):
 
     def _restore_find_state(self):
         st = self.find_state
-        self.query_var.set(st.get("query", "")); self.location_var.set(st.get("location", "Las Vegas, NV"))
+        self.query_var.set(st.get("query", "")); self.location_var.set(st.get("location", ""))
         self.radius_var.set(st.get("radius", "50")); self.min_price_var.set(st.get("min_price", ""))
         self.max_price_var.set(st.get("max_price", "")); self.min_year_var.set(st.get("min_year", ""))
         self.max_mileage_var.set(st.get("max_mileage", "")); self.min_mpg_var.set(st.get("min_mpg", ""))
         self.clean_title_var.set(bool(st.get("clean_title", False))); self.no_structural_var.set(bool(st.get("no_structural", False)) )
         self.allow_fleet_var.set(bool(st.get("allow_fleet", True))); self.max_acc_var.set(st.get("max_acc", "Any"))
         self.max_owners_var.set(st.get("max_owners", "Any")); self.verified_history_var.set(bool(st.get("verified_history", False)))
-        self.rank_var.set(st.get("rank", "Best for you"))
+        self.rank_var.set(st.get("rank", "Best overall"))
+        self.make_var.set(st.get("make","Any")); self._refresh_model_choices()
+        self.model_var.set(st.get("model","Any"))
+        for k,var in self.option_vars.items(): var.set(st.get(k,"Any"))
         try:
             if self._restore_scroll_after_id is not None:
                 try:
@@ -1412,11 +1421,33 @@ class CarScoutApp(tk.Tk):
 
         section("Location & radius")
         label("Location")
-        self.location_var = entry_var(str(store.get_setting("search_location", "Las Vegas, NV")))
+        self.location_var = entry_var(str(store.get_setting("search_location", "")))
         label("Search radius")
         self.radius_var = tk.StringVar(value=str(store.get_setting("search_radius", "50")))
         radius = block_combo_wheel(ttk.Combobox(parent, textvariable=self.radius_var, state="readonly", values=["10", "25", "50", "100", "200", "500", "All"]))
         radius.pack(fill="x")
+
+        section("Vehicle selection")
+        label("Brand")
+        self.make_var=tk.StringVar(value="Any")
+        makes=["Any"]+sorted(set(MODEL_FAMILIES)|{v.make for v in self.live_results+self.imported if v.make and v.make!="Unknown"})
+        make_box=block_combo_wheel(ttk.Combobox(parent,textvariable=self.make_var,values=makes,state="readonly"))
+        make_box.pack(fill="x")
+        label("Model")
+        self.model_var=tk.StringVar(value="Any")
+        self.model_box=block_combo_wheel(ttk.Combobox(parent,textvariable=self.model_var,values=["Any"],state="readonly"))
+        self.model_box.pack(fill="x")
+        make_box.bind("<<ComboboxSelected>>",lambda _e:self._refresh_model_choices(reset=True))
+        self.option_vars={}
+        for field,title,values in (
+            ("vehicle_category","Category",CATEGORY_OPTIONS),
+            ("body_style","Body style",BODY_OPTIONS),
+            ("fuel_type","Fuel",FUEL_OPTIONS),
+            ("drivetrain","Drivetrain",DRIVE_OPTIONS),
+            ("transmission","Transmission",TRANSMISSION_OPTIONS)):
+            label(title)
+            var=tk.StringVar(value="Any"); self.option_vars[field]=var
+            block_combo_wheel(ttk.Combobox(parent,textvariable=var,values=values,state="readonly")).pack(fill="x")
 
         section("Budget")
         budget = ttk.Frame(parent, style="Top.TFrame"); budget.pack(fill="x")
@@ -1445,7 +1476,7 @@ class CarScoutApp(tk.Tk):
         ttk.Checkbutton(parent, text="Allow rental / fleet", variable=self.allow_fleet_var).pack(anchor="w")
         self.verified_history_var = tk.BooleanVar(value=False)
         ttk.Checkbutton(parent, text="Verified history only", variable=self.verified_history_var).pack(anchor="w", pady=(3, 0))
-        ttk.Label(parent, text="Off: unknown history stays visible and is marked VERIFY HISTORY. On: unknown owner/accident/title data is excluded.", background=SURFACE, foreground=MUTED, font=("Segoe UI", 8), wraplength=210, justify="left").pack(anchor="w", pady=(1, 4))
+        ttk.Label(parent, text="Verified history excludes unknown required fields.", background=SURFACE, foreground=MUTED, font=("Segoe UI", 8), wraplength=210, justify="left").pack(anchor="w", pady=(1, 4))
         label("Maximum reported accidents")
         self.max_acc_var = tk.StringVar(value="Any")
         block_combo_wheel(ttk.Combobox(parent, textvariable=self.max_acc_var, state="readonly", values=["Any", "0", "1", "2", "3"])).pack(fill="x")
@@ -1454,10 +1485,18 @@ class CarScoutApp(tk.Tk):
         block_combo_wheel(ttk.Combobox(parent, textvariable=self.max_owners_var, state="readonly", values=["Any", "1", "2", "3", "4"])).pack(fill="x")
 
         section("Preferences")
-        ttk.Label(parent, text="Brand preferences and ranking are controlled in Settings. Preferred brands only influence Personal Match, not the objective Purchase Score.", background=SURFACE, foreground=MUTED, font=("Segoe UI", 8), wraplength=215, justify="left").pack(anchor="w")
+        ttk.Label(parent, text="Optional brand preferences in Settings.", background=SURFACE, foreground=MUTED, font=("Segoe UI", 8), wraplength=215, justify="left").pack(anchor="w")
 
         ttk.Separator(parent).pack(fill="x", pady=(14, 8))
         ttk.Label(parent, text="Scroll for more filters ↓", background=SURFACE, foreground=MUTED, font=("Segoe UI", 8)).pack(anchor="center")
+
+    def _refresh_model_choices(self,reset=False):
+        make=self.make_var.get()
+        models=set(known_models(make)) if make!="Any" else set()
+        models.update(v.model for v in self.live_results+self.imported if canonical_make(v.make)==make and v.model and v.model!="Unknown")
+        values=["Any"]+sorted(models)
+        self.model_box.configure(values=values)
+        if reset or self.model_var.get() not in values: self.model_var.set("Any")
 
     def _int_or_none(self, text: str) -> Optional[int]:
         text = text.strip().replace(",", "").replace("$", "")
@@ -1477,6 +1516,9 @@ class CarScoutApp(tk.Tk):
         }
         result = SearchFilters(
             query=self.query_var.get().strip(),
+            makes=[] if self.make_var.get()=="Any" else [self.make_var.get()],
+            models=[] if self.model_var.get()=="Any" else [self.model_var.get()],
+            **{k:var.get() for k,var in self.option_vars.items()},
             location=self.location_var.get().strip(),
             radius_miles=None if self.radius_var.get() == "All" else int(self.radius_var.get()),
             min_price=self._int_or_none(self.min_price_var.get()),
@@ -2524,7 +2566,7 @@ class CarScoutApp(tk.Tk):
             text="Use this only as a ranking preference. Exact model/year/powertrain/history and deal value still dominate analysis.",
             background=SURFACE, foreground=MUTED, wraplength=900,
         ).pack(anchor="w", pady=(4, 4))
-        ttk.Label(card, text="Scroll to see all brands.", background=SURFACE, foreground=MUTED, font=("Segoe UI", 8)).pack(anchor="w", pady=(0, 10))
+        ttk.Label(card, text="Neutral is the default for every brand.", background=SURFACE, foreground=MUTED, font=("Segoe UI", 8)).pack(anchor="w", pady=(0, 10))
         use_var = tk.BooleanVar(value=self.use_brand_prefs)
         ttk.Checkbutton(card, text="Use my brand preferences", variable=use_var).pack(anchor="w", pady=(0, 10))
 
@@ -2544,7 +2586,12 @@ class CarScoutApp(tk.Tk):
             store.set_setting("use_brand_preferences", self.use_brand_prefs)
             store.set_setting("brand_preferences", self.brand_prefs)
             messagebox.showinfo("Settings", "Preferences saved locally.")
-        ttk.Button(card, text="Save settings", style="Primary.TButton", command=save_settings).pack(anchor="w", pady=(14, 0))
+        actions=ttk.Frame(card,style="Card.TFrame"); actions.pack(fill="x",pady=(14,0))
+        ttk.Button(actions,text="Save settings",style="Primary.TButton",command=save_settings).pack(side="left")
+        def reset_brands():
+            for var in vars_by_make.values(): var.set("neutral")
+            use_var.set(False)
+        ttk.Button(actions,text="Reset to neutral",command=reset_brands).pack(side="left",padx=8)
 
         updates = ttk.Frame(outer, style="Card.TFrame", padding=18); updates.pack(fill="x", pady=(14, 0))
         ttk.Label(updates, text="App updates", background=SURFACE, foreground=TEXT, font=("Segoe UI", 12, "bold")).pack(anchor="w")
