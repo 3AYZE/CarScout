@@ -895,3 +895,21 @@ def test_lifecycle_keys_use_lookup_normalization():
     from app.vehicle_identity import DISCONTINUED_MODEL_END_YEAR, _norm
     for make, model in DISCONTINUED_MODEL_END_YEAR:
         assert (make, model) == (_norm(make), _norm(model)), (make, model)
+
+
+
+def test_retry_cooldown_memo_follows_writes(catalog):
+    store.init()
+    store.clear_reference_cache()
+    key = "memo|configuration"
+    assert store.research_component_retry_allowed(key, "original")
+    store.set_research_component(key, "original", "not_found", "sources blocked", retry_hours=6)
+    # The write invalidates the memo immediately, not after its TTL.
+    assert not store.research_component_retry_allowed(key, "original")
+    assert not store.research_component_retry_allowed(key, "original")
+    store.set_research_component(key, "original", "resolved")
+    assert not store.research_component_retry_allowed(key, "original")
+    # Research work itself still re-reads the real row before running.
+    assert store.get_research_component(key, "original")["status"] == "resolved"
+    store.clear_research_components(key)
+    assert store.research_component_retry_allowed(key, "original")

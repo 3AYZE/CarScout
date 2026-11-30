@@ -31,6 +31,17 @@ _REF_CACHE_TTL = 300.0
 
 def clear_reference_cache():
     _REF_CACHE.clear()
+    _RETRY_ALLOWED.clear()
+
+
+# Scheduling reads the retry cooldown far more often than research writes it: every
+# result window asks about each component before queueing one job. A short-lived
+# memo turns that into one query per component per half minute. The research path
+# itself re-reads the real row before running, so a stale entry can only postpone
+# a duplicate job, never skip real work or repeat it early.
+_RETRY_ALLOWED: "OrderedDict[tuple[str, str], tuple[float, bool]]" = OrderedDict()
+_RETRY_ALLOWED_LIMIT = 4096
+_RETRY_ALLOWED_TTL = 30.0
 
 
 @contextmanager
@@ -154,6 +165,9 @@ def init():
             # Saved vehicles, settings and catalog are retained.
             c.execute("DELETE FROM inventory_cache")
             c.execute("UPDATE schema_meta SET version=11")
+
+    # Migrations delete research state, so drop any memo built before they ran.
+    clear_reference_cache()
 
 
 def save_car(payload: dict):
@@ -348,6 +362,7 @@ def set_research_component(catalog_key: str, component: str, status: str, error:
             """,
             (catalog_key, component, status, attempts, error[:1000], next_retry),
         )
+    _RETRY_ALLOWED.pop((catalog_key, component), None)
 
 
 def get_research_component(catalog_key: str, component: str):
@@ -369,24 +384,37 @@ def list_research_components(catalog_key: str):
 
 
 def research_component_retry_allowed(catalog_key: str, component: str) -> bool:
+    memo_key = (catalog_key, component)
+    now = time.monotonic()
+    hit = _RETRY_ALLOWED.get(memo_key)
+    if hit is not None and now - hit[0] < _RETRY_ALLOWED_TTL:
+        _RETRY_ALLOWED.move_to_end(memo_key)
+        return hit[1]
     with conn() as c:
         r = c.execute(
             "SELECT status,next_retry_at FROM research_components WHERE catalog_key=? AND component=?",
             (catalog_key, component),
         ).fetchone()
         if not r:
-            return True
-        if r["status"] in {"resolved", "discontinued"}:
-            return False
-        if not r["next_retry_at"]:
-            return True
-        due = c.execute("SELECT datetime('now') >= ?", (r["next_retry_at"],)).fetchone()[0]
-        return bool(due)
+            due = True
+        elif r["status"] in {"resolved", "discontinued"}:
+            due = False
+        elif not r["next_retry_at"]:
+            due = True
+        else:
+            due = bool(c.execute("SELECT datetime('now') >= ?", (r["next_retry_at"],)).fetchone()[0])
+    _RETRY_ALLOWED[memo_key] = (now, due)
+    _RETRY_ALLOWED.move_to_end(memo_key)
+    while len(_RETRY_ALLOWED) > _RETRY_ALLOWED_LIMIT:
+        _RETRY_ALLOWED.popitem(last=False)
+    return due
 
 
 def clear_research_components(catalog_key: str):
     with conn() as c:
         c.execute("DELETE FROM research_components WHERE catalog_key=?", (catalog_key,))
+    for memo_key in [k for k in _RETRY_ALLOWED if k[0] == catalog_key]:
+        _RETRY_ALLOWED.pop(memo_key, None)
 
 
 def set_research_page_cache(url: str, payload: dict):
