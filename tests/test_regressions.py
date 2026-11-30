@@ -887,3 +887,11 @@ def test_owned_catalog_raw_failure_keeps_previous_data(catalog, monkeypatch):
     with pytest.raises(oc.requests.RequestException):
         oc.sync("")
     assert oc.stats() == before
+
+
+
+def test_lifecycle_keys_use_lookup_normalization():
+    """Lifecycle lookups normalize the model, so stored keys must be normalized too."""
+    from app.vehicle_identity import DISCONTINUED_MODEL_END_YEAR, _norm
+    for make, model in DISCONTINUED_MODEL_END_YEAR:
+        assert (make, model) == (_norm(make), _norm(model)), (make, model)

@@ -96,6 +96,8 @@ MAKE_CANONICAL = {
 # Known discontinued US-market models. This list is intentionally conservative; an
 # unlisted model is simply treated as "current status unknown" rather than guessed.
 # An entry only suppresses a *current new-car* comparison; historical MSRP stays usable.
+# Keys are stored normalized (casefolded, punctuation removed) so hyphenated names
+# match the same "_norm" form the lookup uses.
 DISCONTINUED_MODEL_END_YEAR: dict[tuple[str, str], int] = {
     ("chevrolet", "spark"): 2022,
     ("chevrolet", "malibu"): 2025,
@@ -111,7 +113,7 @@ DISCONTINUED_MODEL_END_YEAR: dict[tuple[str, str], int] = {
     ("ford", "fiesta"): 2019,
     ("ford", "fusion"): 2020,
     ("ford", "taurus"): 2019,
-    ("ford", "c-max"): 2018,
+    ("ford", "c max"): 2018,
     ("ford", "flex"): 2019,
     ("ford", "ecosport"): 2022,
     ("ford", "edge"): 2024,
@@ -133,8 +135,8 @@ DISCONTINUED_MODEL_END_YEAR: dict[tuple[str, str], int] = {
     ("lincoln", "mkt"): 2019,
     ("lincoln", "town car"): 2011,
     ("lexus", "gs"): 2020,
-    ("mazda", "cx-9"): 2023,
-    ("mazda", "cx-7"): 2012,
+    ("mazda", "cx 9"): 2023,
+    ("mazda", "cx 7"): 2012,
     ("mitsubishi", "lancer"): 2017,
     ("nissan", "maxima"): 2023,
     ("nissan", "juke"): 2017,
@@ -142,7 +144,7 @@ DISCONTINUED_MODEL_END_YEAR: dict[tuple[str, str], int] = {
     ("subaru", "legacy"): 2025,
     ("toyota", "avalon"): 2022,
     ("toyota", "yaris"): 2020,
-    ("toyota", "c-hr"): 2022,
+    ("toyota", "c hr"): 2022,
     ("volkswagen", "arteon"): 2024,
     ("volkswagen", "golf"): 2021,
     ("volkswagen", "passat"): 2022,

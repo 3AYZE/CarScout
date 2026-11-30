@@ -937,7 +937,7 @@ class CarScoutApp(tk.Tk):
             if not self._closing:
                 self._ui_events.put(("catalog_counts", total))
 
-    threading.Thread(target=work, daemon=True, name="CarScoutCatalogCounts").start()
+        threading.Thread(target=work, daemon=True, name="CarScoutCatalogCounts").start()
 
     def _cache_results_async(self):
         """Persist the bounded result window off the UI thread."""
