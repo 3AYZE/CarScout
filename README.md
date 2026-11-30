@@ -13,12 +13,19 @@ Requires Python 3.11+ with Tkinter. `python -m pip install -r requirements.txt`,
 ## Windows EXE
 
 Download **CarScout.exe** once from the [rolling Windows download](https://github.com/3AYZE/CarScout/releases/tag/rolling)
-and put it in a user-writable folder. It bundles Python and its dependencies. In
-Settings → App updates → Check for updates, review the offered build and confirm.
-The updater validates size, SHA-256 and the executable header, keeps the previous
-executable, and rolls back if the new build does not confirm startup. Saved cars and
-settings live outside the executable and survive updates. The binary is not
-Authenticode signed.
+and put it in a user-writable folder. It bundles Python and its dependencies
+(about 26 MiB). In Settings → App updates → Check for updates, review the offered
+build and confirm. The updater validates size, SHA-256 and the executable header,
+keeps the previous executable, and rolls back if the new build does not confirm
+startup. Saved cars and settings live outside the executable and survive updates.
+The binary is not Authenticode signed.
+
+The repository is private, so downloading and update checks need GitHub access; a
+fine-grained read-only Contents token can be supplied for the session through
+Settings → Catalog access or `CARSCOUT_GITHUB_TOKEN`. It is never saved. The
+Windows workflow on `codex/catalog-reliability-v024` builds, tests, smoke-tests and
+replaces the same rolling release on every code push; catalog-only commits do not
+rebuild the executable. A superseded build does not overwrite a newer publication.
 
 ## Pricing integrity
 

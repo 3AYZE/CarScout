@@ -4,6 +4,8 @@ on:
     branches: [codex/catalog-reliability-v024]
     paths-ignore:
       - "_internal/app/catalog_owned/*.csv"
+      - "docs/**"
+      - "README.md"
   workflow_dispatch:
 permissions:
   contents: write
