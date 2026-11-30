@@ -72,7 +72,7 @@ and preservation of a settings sentinel in an isolated database.
 
 ## v0.39 — Matching coverage, table performance, saved-library sorting
 
-* Vehicle identity now recognizes 60 makes and more than 600 model families, including
+* Vehicle identity now recognizes 59 makes and more than 600 model families, including
   Fiat and Smart, Nissan Rogue Sport/Xterra/Juke, Volkswagen Passat/CC/Beetle, Toyota
   C-HR, Kia Rio/Stinger/Cadenza, Mitsubishi Lancer, Honda Clarity/Insight and many legacy
   families that previously fell through to a raw first-word guess. Common make aliases
