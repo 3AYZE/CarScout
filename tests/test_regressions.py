@@ -913,3 +913,18 @@ def test_retry_cooldown_memo_follows_writes(catalog):
     assert store.get_research_component(key, "original")["status"] == "resolved"
     store.clear_research_components(key)
     assert store.research_component_retry_allowed(key, "original")
+
+
+
+def test_corrupt_settings_and_saved_rows_keep_user_state(catalog):
+    """A single unreadable row must not hide the saved library or break startup."""
+    store.init()
+    store.set_setting("theme", "dark")
+    with store.conn() as c:
+        c.execute("INSERT OR REPLACE INTO settings(key,value) VALUES(?,?)", ("legacy_location", "Las Vegas, NV"))
+        c.execute("INSERT INTO saved_cars(id,payload) VALUES(?,?)", ("broken-row", "{not json"))
+    store.save_car(car(id="readable").model_dump())
+    assert store.get_setting("theme") == "dark"
+    assert store.get_setting("legacy_location") == "Las Vegas, NV"
+    assert store.get_setting("missing-setting", 7) == 7
+    assert {x.get("id") for x in store.list_saved()} == {"readable"}

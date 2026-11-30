@@ -185,7 +185,16 @@ def unsave_car(car_id: str):
 
 def list_saved():
     with conn() as c:
-        return [json.loads(r["payload"]) for r in c.execute("SELECT payload FROM saved_cars ORDER BY saved_at DESC")]
+        rows = list(c.execute("SELECT payload FROM saved_cars ORDER BY saved_at DESC"))
+    out = []
+    for r in rows:
+        try:
+            out.append(json.loads(r["payload"]))
+        except (TypeError, ValueError):
+            # One unreadable row (an older schema or a hand-edited database) must not
+            # hide the rest of the user's saved library.
+            continue
+    return out
 
 
 def cache_inventory(payloads: list[dict]):
@@ -225,7 +234,15 @@ def set_setting(key: str, value):
 def get_setting(key: str, default=None):
     with conn() as c:
         r = c.execute("SELECT value FROM settings WHERE key=?", (key,)).fetchone()
-    return json.loads(r["value"]) if r else default
+    if not r:
+        return default
+    try:
+        return json.loads(r["value"])
+    except (TypeError, ValueError):
+        # Values written by an older build or edited by hand are still usable text.
+        # Returning the raw value keeps a theme/search/update footer from failing at
+        # startup just because one setting is not JSON.
+        return r["value"]
 
 
 def set_price_reference(cache_key: str, payload: dict):
