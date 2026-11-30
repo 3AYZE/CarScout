@@ -687,6 +687,10 @@ class WebDiscoveryProvider(ListingProvider):
     name = "Local dealers"
     ddg_endpoint = "https://html.duckduckgo.com/html/"
     bing_endpoint = "https://www.bing.com/search"
+    # A fallback pass, not a crawler: every extra candidate is another live page fetch
+    # that delays search completion. Keep the window small and bounded.
+    MAX_CANDIDATES = 8
+    MAX_LINKS_PER_ENGINE = 24
 
     def __init__(self, timeout: int = 6, detail_workers: int = 4):
         self.timeout = timeout
@@ -754,17 +758,19 @@ class WebDiscoveryProvider(ListingProvider):
                 res = self.fetcher.fetch(url)
                 self.last_fetch_modes.add(res.mode)
                 soup = BeautifulSoup(res.html, "html.parser")
-                for a in soup.select(selector):
+                for a in soup.select(selector)[:self.MAX_LINKS_PER_ENGINE]:
                     u = self._unwrap(a.get("href", ""))
                     clean = u.split("#")[0]
                     if self._candidate(clean) and clean not in seen:
                         seen.add(clean)
                         urls.append(clean)
+                        if len(urls) >= self.MAX_CANDIDATES:
+                            break
                 if urls:
                     break
             except Exception:
                 continue
-        return urls
+        return urls[:self.MAX_CANDIDATES]
 
     def search(self, filters: SearchFilters, on_batch=None, cancel_event=None) -> list[VehicleListing]:
         self.last_fetch_modes = set()
@@ -797,7 +803,7 @@ class WebDiscoveryProvider(ListingProvider):
                 except Exception:
                     result_q.put(None)
 
-        threads = [threading.Thread(target=worker, args=(u,), daemon=True, name="CarScoutDealerLookup") for u in urls]
+        threads = [threading.Thread(target=worker, args=(u,), daemon=True, name="CarScoutDealerLookup") for u in urls[:self.MAX_CANDIDATES]]
         for t in threads:
             t.start()
         remaining = len(threads)

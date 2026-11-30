@@ -3,6 +3,8 @@ from __future__ import annotations
 import json
 import os
 import sqlite3
+import time
+from collections import OrderedDict
 from contextlib import contextmanager
 from pathlib import Path
 
@@ -14,6 +16,21 @@ def _data_root() -> Path:
 
 
 DB = _data_root() / "carscout.db"
+
+# Bounded, session-scoped cache for vehicle reference rows.
+#
+# A single search render looks up several catalog fallbacks per listing. Without this
+# cache every fallback opened a fresh SQLite connection and re-parsed the same JSON,
+# which is the largest avoidable cost in re-scoring a result window. Callers treat the
+# returned dict as read-only (the catalog layer copies before mutating) and every write
+# path clears the cache, so stale data cannot outlive a research result.
+_REF_CACHE: "OrderedDict[tuple[str, int], tuple[float, dict | None]]" = OrderedDict()
+_REF_CACHE_LIMIT = 2048
+_REF_CACHE_TTL = 300.0
+
+
+def clear_reference_cache():
+    _REF_CACHE.clear()
 
 
 @contextmanager
@@ -29,6 +46,7 @@ def conn():
 
 
 def init():
+    clear_reference_cache()
     with conn() as c:
         c.executescript('''
         CREATE TABLE IF NOT EXISTS saved_cars(id TEXT PRIMARY KEY, payload TEXT NOT NULL, saved_at TEXT DEFAULT CURRENT_TIMESTAMP);
@@ -159,12 +177,14 @@ def list_saved():
 def cache_inventory(payloads: list[dict]):
     if not payloads:
         return
+    from datetime import datetime, timedelta, timezone
+    from .evidence import timestamp
+    cutoff = datetime.now(timezone.utc) - timedelta(days=21)
     with conn() as c:
         for p in payloads:
-            from .evidence import timestamp
-            from datetime import datetime, timezone, timedelta
-            checked=timestamp(p.get("last_checked"))
-            if checked < datetime.now(timezone.utc)-timedelta(days=21): continue
+            checked = timestamp(p.get("last_checked"))
+            if checked < cutoff:
+                continue
             c.execute(
                 "INSERT INTO inventory_cache(id,payload,checked_at) VALUES(?,?,?) ON CONFLICT(id) DO UPDATE SET payload=excluded.payload,checked_at=excluded.checked_at WHERE excluded.checked_at >= inventory_cache.checked_at",
                 (p["id"], json.dumps(p), checked.strftime("%Y-%m-%d %H:%M:%S")),
@@ -213,6 +233,7 @@ def get_price_reference(cache_key: str, max_age_days: int = 45):
 
 
 def set_vehicle_reference(catalog_key: str, payload: dict):
+    clear_reference_cache()
     with conn() as c:
         c.execute(
             "INSERT OR REPLACE INTO vehicle_reference_catalog(catalog_key,payload,updated_at) VALUES(?,?,CURRENT_TIMESTAMP)",
@@ -221,12 +242,23 @@ def set_vehicle_reference(catalog_key: str, payload: dict):
 
 
 def get_vehicle_reference(catalog_key: str, max_age_days: int = 3650):
+    cache_key = (catalog_key, int(max_age_days))
+    now = time.monotonic()
+    hit = _REF_CACHE.get(cache_key)
+    if hit is not None and now - hit[0] < _REF_CACHE_TTL:
+        _REF_CACHE.move_to_end(cache_key)
+        return hit[1]
     with conn() as c:
         r = c.execute(
             "SELECT payload FROM vehicle_reference_catalog WHERE catalog_key=? AND updated_at >= datetime('now', ?)",
             (catalog_key, f'-{int(max_age_days)} days'),
         ).fetchone()
-    return json.loads(r["payload"]) if r else None
+    value = json.loads(r["payload"]) if r else None
+    _REF_CACHE[cache_key] = (now, value)
+    _REF_CACHE.move_to_end(cache_key)
+    while len(_REF_CACHE) > _REF_CACHE_LIMIT:
+        _REF_CACHE.popitem(last=False)
+    return value
 
 
 def list_vehicle_references(limit: int = 10000):

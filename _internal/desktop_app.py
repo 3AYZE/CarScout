@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import io
+import hashlib
 from concurrent.futures import ThreadPoolExecutor
 import json
 import os
@@ -296,65 +297,6 @@ class AsyncPhoto(ttk.Frame):
         self._wanted=None
 
 
-class CarCard(ttk.Frame):
-    def __init__(self, parent, app: "CarScoutApp", vehicle: VehicleListing, breakdown, saved: bool):
-        super().__init__(parent, style="Card.TFrame", padding=18)
-        self.app = app
-        self.vehicle = vehicle
-        self.breakdown = breakdown
-        self.columnconfigure(1, weight=1)
-
-        # Lightweight visual placeholder: keeps cards calm even when source images are absent.
-        photo = tk.Canvas(self, width=168, height=112, bg=SURFACE_ALT, highlightthickness=0)
-        photo.grid(row=0, column=0, rowspan=6, sticky="nw", padx=(0, 18))
-        photo.create_text(84, 48, text=vehicle.make.upper(), fill=MUTED, font=("Segoe UI", 11, "bold"))
-        photo.create_text(84, 70, text=vehicle.model, fill=TEXT, font=("Segoe UI", 13, "bold"))
-
-        title = f"{vehicle.year} {vehicle.make} {vehicle.model} {vehicle.trim}".strip()
-        ttk.Label(self, text=title, style="CardTitle.TLabel").grid(row=0, column=1, sticky="w")
-        ttk.Label(self, text=f"{money(vehicle.price)}  •  {number(vehicle.mileage)} miles", style="CardPrice.TLabel").grid(row=1, column=1, sticky="w", pady=(4, 7))
-
-        verdict = ttk.Frame(self, style="Card.TFrame")
-        verdict.grid(row=2, column=1, sticky="ew")
-        ttk.Label(verdict, text=f"{breakdown.purchase_score:.0f}", foreground=rec_color(breakdown.recommendation), background=SURFACE, font=("Segoe UI", 20, "bold")).pack(side="left")
-        ttk.Label(verdict, text=f"  {breakdown.recommendation}", foreground=rec_color(breakdown.recommendation), background=SURFACE, font=("Segoe UI", 10, "bold")).pack(side="left")
-        ttk.Label(verdict, text=f"Confidence {breakdown.confidence_score:.0f}%", style="Meta.TLabel").pack(side="right")
-
-        hist = []
-        hist.append(f"{vehicle.owners} owner" + ("" if vehicle.owners == 1 else "s") if vehicle.owners is not None else "Owners: -")
-        hist.append(f"{vehicle.accidents} reported accident" + ("" if vehicle.accidents == 1 else "s") if vehicle.accidents is not None else "Accidents: -")
-        hist.append(f"{vehicle.title_status.title()} title" if vehicle.title_status != "unknown" else "Title: -")
-        ttk.Label(self, text="  •  ".join(hist), style="Meta.TLabel").grid(row=3, column=1, sticky="w", pady=(8, 2))
-
-        market_text = ""
-        if vehicle.local_market_value:
-            delta = vehicle.local_market_value - vehicle.price
-            if delta > 0:
-                market_text = f"↓ {money(delta)} below estimated local market"
-            elif delta < 0:
-                market_text = f"↑ {money(abs(delta))} above estimated local market"
-            else:
-                market_text = "Near estimated local market"
-        else:
-            market_text = "Market comparison: -"
-        ttk.Label(self, text=market_text, style="Meta.TLabel").grid(row=4, column=1, sticky="w", pady=(2, 0))
-        source_bits = [state_text(vehicle.source), state_text(vehicle.dealer)]
-        if vehicle.availability_status:
-            source_bits.append(vehicle.availability_status)
-        ttk.Label(self, text="  •  ".join(source_bits), style="Meta.TLabel").grid(row=5, column=1, sticky="w", pady=(4, 0))
-
-        actions = ttk.Frame(self, style="Top.TFrame")
-        actions.grid(row=0, column=2, rowspan=6, sticky="ne", padx=(14, 0))
-        ttk.Button(actions, text="View", style="Primary.TButton", command=lambda: app.show_vehicle(vehicle)).pack(fill="x")
-        ttk.Button(actions, text="Saved ✓" if saved else "Save", command=lambda: app.toggle_save(vehicle)).pack(fill="x", pady=(8, 0))
-        compare_text = "Selected ✓" if vehicle.id in app.compare_ids else "+ Compare"
-        ttk.Button(actions, text=compare_text, command=lambda: app.toggle_compare(vehicle.id)).pack(fill="x", pady=(8, 0))
-        if vehicle.source_url:
-            ttk.Button(actions, text="View Deal ↗", command=lambda: webbrowser.open(vehicle.source_url)).pack(fill="x", pady=(8, 0))
-        else:
-            ttk.Button(actions, text="Deal link unavailable", state="disabled").pack(fill="x", pady=(8, 0))
-
-
 def sorted_vehicle_rows(rows, column, descending=False):
     """Stable numeric/text sort with missing values always last."""
     def value(row):
@@ -376,6 +318,36 @@ def sorted_vehicle_rows(rows, column, descending=False):
     return [row for _,row in known]+missing
 
 
+def sorted_saved_rows(rows, column, descending=False):
+    """Sort saved-vehicle rows on any visible column; missing values always last."""
+    def value(row):
+        v, b = row
+        if column == "vehicle":
+            return (v.year, v.make.casefold(), v.model.casefold(), v.trim.casefold())
+        if column == "price":
+            return v.price if v.price > 0 else None
+        if column == "mileage":
+            return v.mileage if v.mileage is not None and v.mileage >= 0 else None
+        if column == "score":
+            return b.purchase_score if b is not None else None
+        if column == "dealer":
+            text = (v.dealer or "").strip()
+            return text.casefold() if text else None
+        if column == "sources":
+            text = listing_source_text(v)
+            return text.casefold() if text and text != "-" else None
+        return None
+    known, missing = [], []
+    for row in rows:
+        k = value(row)
+        if k is None:
+            missing.append(row)
+        else:
+            known.append((k, row))
+    known.sort(key=lambda x: x[0], reverse=descending)
+    return [row for _k, row in known] + missing
+
+
 class ResultsTable(ttk.Frame):
     """Fast, compact native result table.
 
@@ -384,12 +356,29 @@ class ResultsTable(ttk.Frame):
     """
 
     COLUMNS = ("vehicle", "price", "original_msrp", "latest_new", "mileage", "verdict")
+    HEADINGS = {
+        "vehicle": "Vehicle",
+        "price": "Price",
+        "original_msrp": "Original MSRP",
+        "latest_new": "New MSRP",
+        "mileage": "Mileage",
+        "verdict": "Value",
+    }
+    WIDTHS = {
+        "vehicle": 220,
+        "price": 78,
+        "original_msrp": 115,
+        "latest_new": 115,
+        "mileage": 82,
+        "verdict": 90,
+    }
 
     def __init__(self, parent, app: "CarScoutApp"):
         super().__init__(parent, style="Card.TFrame")
         self.app = app
         self._row_map: dict[str, tuple[VehicleListing, object]] = {}
         self._key_to_iid: dict[str, str] = {}
+        self._values: dict[str, tuple] = {}
         self._sort_column = None
         self._sort_descending = False
 
@@ -406,30 +395,10 @@ class ResultsTable(ttk.Frame):
         self.vbar.grid(row=0, column=1, sticky="ns")
         self.hbar.grid(row=1, column=0, sticky="ew")
 
-        headings = {
-            "vehicle": "Vehicle",
-            "price": "Price",
-            "original_msrp": "Original MSRP",
-            "latest_new": "New MSRP",
-            "mileage": "Mileage",
-            "verdict": "Value",
-            "dealer": "Dealer",
-            "sources": "Sources",
-        }
-        widths = {
-            "vehicle": 220,
-            "price": 78,
-            "original_msrp": 115,
-            "latest_new": 115,
-            "mileage": 82,
-            "verdict": 90,
-            "dealer": 120,
-            "sources": 95,
-        }
-        self._headings=headings
+        self._headings = self.HEADINGS
         for col in self.COLUMNS:
-            self.tree.heading(col, text=headings[col], command=lambda c=col:self._toggle_sort(c))
-            self.tree.column(col, width=widths[col], minwidth=70, anchor="w", stretch=(col == "vehicle"))
+            self.tree.heading(col, text=self.HEADINGS[col], command=lambda c=col: self._toggle_sort(c))
+            self.tree.column(col, width=self.WIDTHS[col], minwidth=70, anchor="w", stretch=(col == "vehicle"))
 
         self.tree.tag_configure("good", foreground=GOOD)
         self.tree.tag_configure("warn", foreground=WARN)
@@ -445,31 +414,28 @@ class ResultsTable(ttk.Frame):
             self.tree.delete(*children)
         self._row_map.clear()
         self._key_to_iid.clear()
+        self._values.clear()
         if hasattr(self.app, "selection_panel"):
             self.app.selection_panel.clear()
 
-    def _latest_price_text(self, v: VehicleListing) -> str:
-        return self.app.price_reference_text(v, "latest", compact=True)
-
-    def _original_price_text(self, v: VehicleListing) -> str:
-        return self.app.price_reference_text(v, "original", compact=True)
+    def _row_values(self, v: VehicleListing, b) -> tuple:
+        return (
+            f"{v.year} {v.make} {v.model} {v.trim}".strip(),
+            money(v.price),
+            self.app.price_reference_text(v, "original", compact=True),
+            self.app.price_reference_text(v, "latest", compact=True),
+            f"{number(v.mileage)} mi",
+            displayed_value(v, b),
+        )
 
     def _insert_row(self, v: VehicleListing, b) -> None:
-        iid = "result-" + __import__("hashlib").sha256(self.app._vehicle_key(v).encode()).hexdigest()
+        key = self.app._vehicle_key(v)
+        iid = "result-" + hashlib.sha256(key.encode()).hexdigest()
         self._row_map[iid] = (v, b)
-        self._key_to_iid[self.app._vehicle_key(v)] = iid
-        title = f"{v.year} {v.make} {v.model} {v.trim}".strip()
-        recommendation = b.recommendation
-        tag = "neutral"
-        values = (
-            title,
-            money(v.price),
-            self._original_price_text(v),
-            self._latest_price_text(v),
-            f"{number(v.mileage)} mi",
-            displayed_value(v,b),
-        )
-        self.tree.insert("", "end", iid=iid, values=values, tags=(tag,))
+        self._key_to_iid[key] = iid
+        values = self._row_values(v, b)
+        self._values[iid] = values
+        self.tree.insert("", "end", iid=iid, values=values, tags=("neutral",))
 
     def update_row(self, v: VehicleListing, b) -> None:
         key = self.app._vehicle_key(v)
@@ -477,13 +443,12 @@ class ResultsTable(ttk.Frame):
         if not iid or iid not in self._row_map:
             return
         self._row_map[iid] = (v, b)
-        recommendation = b.recommendation
-        tag = "neutral"
-        title = f"{v.year} {v.make} {v.model} {v.trim}".strip()
-        self.tree.item(iid, values=(
-            title, money(v.price), self._original_price_text(v), self._latest_price_text(v),
-            f"{number(v.mileage)} mi", displayed_value(v,b),
-        ), tags=(tag,))
+        values = self._row_values(v, b)
+        # A background re-score usually leaves most rows identical. Comparing the
+        # rendered tuple first avoids rewriting every Treeview item on each refresh.
+        if self._values.get(iid) != values:
+            self._values[iid] = values
+            self.tree.item(iid, values=values, tags=("neutral",))
         if iid in self.tree.selection() and hasattr(self.app, "selection_panel"):
             self.app.selection_panel.set_vehicle(v, b)
 
@@ -498,27 +463,44 @@ class ResultsTable(ttk.Frame):
             self.tree.heading(col,text=self._headings[col]+indicator)
         self._resort()
 
+    def _apply_order(self, order: list[str]) -> None:
+        """Move rows into ``order`` using a local list instead of repeated index scans."""
+        current = list(self.tree.get_children(""))
+        for index, iid in enumerate(order):
+            if index < len(current) and current[index] == iid:
+                continue
+            self.tree.move(iid, "", index)
+            try:
+                current.remove(iid)
+            except ValueError:
+                continue
+            current.insert(index, iid)
+
     def _resort(self):
         if not self._sort_column: return
-        rows=sorted_vehicle_rows([self._row_map[i] for i in self.tree.get_children("")],self._sort_column,self._sort_descending)
-        for idx,(v,b) in enumerate(rows):
-            iid=self._key_to_iid[self.app._vehicle_key(v)]
-            if self.tree.index(iid)!=idx: self.tree.move(iid,"",idx)
+        rows=sorted_vehicle_rows(list(self._row_map.values()),self._sort_column,self._sort_descending)
+        self._apply_order([self._key_to_iid[self.app._vehicle_key(v)] for v,_b in rows])
 
     def set_rows(self, rows: list[tuple[VehicleListing, object]], preferred_key: str | None = None):
         if self._sort_column: rows=sorted_vehicle_rows(rows,self._sort_column,self._sort_descending)
         wanted={self.app._vehicle_key(v) for v,_ in rows}
         for key,iid in list(self._key_to_iid.items()):
             if key not in wanted:
-                self.tree.delete(iid); self._row_map.pop(iid,None); self._key_to_iid.pop(key,None)
-        for index,(v,b) in enumerate(rows):
+                self.tree.delete(iid)
+                self._row_map.pop(iid,None)
+                self._values.pop(iid,None)
+                self._key_to_iid.pop(key,None)
+        order: list[str] = []
+        for v,b in rows:
             key=self.app._vehicle_key(v)
-            if key in self._key_to_iid:
-                iid=self._key_to_iid[key]
+            iid=self._key_to_iid.get(key)
+            if iid:
                 self.update_row(v,b)
             else:
-                self._insert_row(v,b); iid=self._key_to_iid[key]
-            if self.tree.index(iid)!=index: self.tree.move(iid,"",index)
+                self._insert_row(v,b)
+                iid=self._key_to_iid[key]
+            order.append(iid)
+        self._apply_order(order)
         target_iid=self._key_to_iid.get(preferred_key)
         if target_iid and target_iid not in self.tree.selection():
             self.tree.selection_set(target_iid); self.tree.focus(target_iid); self.tree.see(target_iid)
@@ -708,8 +690,8 @@ class SelectionPanel(ttk.Frame):
         self.history_var.set(f"Owners: {state_text(v.owners)}\nAccidents: {state_text(v.accidents)}\nTitle: {state_text(v.title_status).title()}\nService records: {service}")
         self.sources_var.set(f"Sources: {listing_source_text(v)}")
         self.details_btn.configure(state="normal")
-        saved_ids = {x.get("id") for x in store.list_saved()}
-        self.save_btn.configure(state="normal", text="Saved ✓" if v.id in saved_ids else "Save")
+        saved = v.id in getattr(self.app, "saved_ids", ())
+        self.save_btn.configure(state="normal", text="Saved ✓" if saved else "Save")
         self.compare_btn.configure(state="normal", text="Selected ✓" if v.id in self.app.compare_ids else "Compare")
         self.deal_btn.configure(state="normal" if listing_source_links(v) else "disabled")
         self.log_btn.configure(state="normal")
@@ -754,6 +736,8 @@ class CarScoutApp(tk.Tk):
         self._update_status = tk.StringVar(value="Ready to check for updates.")
 
         store.init()
+        self.saved_ids: set[str] = set()
+        self._load_saved_ids()
         self.theme=store.get_setting("theme","dark")
         if self.theme not in ("light","dark"): self.theme="dark"
         set_palette(self.theme)
@@ -797,10 +781,9 @@ class CarScoutApp(tk.Tk):
         self._catalog_auto_attempted = False
         self._catalog_cancel = threading.Event()
         self._catalog_last_refresh = 0.0
-        initial_counts = bulk_catalog.stats()
-        try: initial_counts["CarScout owned"]=owned_catalog.stats()
-        except (OSError,ValueError,__import__("sqlite3").Error): pass
-        self.catalog_status_var = tk.StringVar(value=f"Pricing data: {sum(initial_counts.values()):,} available MSRP rows" if initial_counts else "Pricing data: built-in catalog only · updates on first search")
+        # Counting the bundled catalog parses the shipped seed dataset. Defer it until
+        # after the first paint so startup never waits on catalog statistics.
+        self.catalog_status_var = tk.StringVar(value="Pricing data: reading local catalog…")
         # Per-filter refresh cycle. Repeating the same search always rechecks page 1
         # for newly listed cars, then rotates through a different bounded page window.
         self._search_cycles: dict[str, int] = {}
@@ -820,6 +803,7 @@ class CarScoutApp(tk.Tk):
         # Worker threads only put data in this queue. Tk operations stay on the main
         # thread, avoiding stalls/crashes from calling ``after`` across threads.
         self._poll_after_id = self.after(40, self._poll_ui_events)
+        self.after(60, self._refresh_catalog_counts)
 
     def _poll_ui_events(self):
         # Bound work per tick so search batches never starve scroll/paint/close events.
@@ -841,6 +825,12 @@ class CarScoutApp(tk.Tk):
                 elif kind == "import_failed":
                     _, popup, title, detail = event
                     self._fail_work(popup, title, detail)
+                elif kind == "catalog_counts":
+                    _, total = event
+                    self.catalog_status_var.set(
+                        f"Pricing data: {int(total):,} available MSRP rows" if total
+                        else "Pricing data: built-in catalog only · updates on first search"
+                    )
                 elif kind == "catalog_progress":
                     _, text, changed = event
                     self.catalog_status_var.set(text)
@@ -921,6 +911,47 @@ class CarScoutApp(tk.Tk):
             self.destroy()
         except Exception:
             pass
+
+    def _load_saved_ids(self):
+        """Keep saved-state in memory; rapid selection must not re-parse the library."""
+        try:
+            self.saved_ids = {str(x.get("id")) for x in store.list_saved() if isinstance(x, dict) and x.get("id")}
+        except Exception:
+            self.saved_ids = set()
+
+    def _refresh_catalog_counts(self):
+        """Count the bundled catalog off the UI thread; startup never waits on it."""
+        if self._closing:
+            return
+
+        def work():
+            try:
+                counts = dict(bulk_catalog.stats())
+                try:
+                    counts["CarScout owned"] = owned_catalog.stats()
+                except Exception:
+                    pass
+                total = sum(counts.values())
+            except Exception:
+                total = 0
+            if not self._closing:
+                self._ui_events.put(("catalog_counts", total))
+
+    threading.Thread(target=work, daemon=True, name="CarScoutCatalogCounts").start()
+
+    def _cache_results_async(self):
+        """Persist the bounded result window off the UI thread."""
+        payloads = [v.model_dump() for v in self.live_results]
+        if not payloads:
+            return
+
+        def work():
+            try:
+                store.cache_inventory(payloads)
+            except Exception:
+                pass
+
+        threading.Thread(target=work, daemon=True, name="CarScoutInventoryCache").start()
 
     def _start_catalog_sync(self, *, manual=False, csv_path=None, token=None):
         if self._catalog_sync_running:
@@ -2054,7 +2085,7 @@ class CarScoutApp(tk.Tk):
                 by_key[key] = v
             self.live_results = list(by_key.values())
             self._trim_live_pool(f)
-            store.cache_inventory([v.model_dump() for v in self.live_results])
+            self._cache_results_async()
         elif not self.live_results:
             self.live_results = self._cache_for_filters(f)
             self._trim_live_pool(f)
@@ -2184,11 +2215,12 @@ class CarScoutApp(tk.Tk):
 
     # ---------------- Save / compare ----------------
     def toggle_save(self, v: VehicleListing):
-        existing = {x.get("id") for x in store.list_saved()}
-        if v.id in existing:
+        if v.id in self.saved_ids:
             store.unsave_car(v.id)
+            self.saved_ids.discard(v.id)
         else:
             store.save_car(v.model_dump())
+            self.saved_ids.add(v.id)
         if self.active_page == "find" and hasattr(self, "results_table"):
             self.results_table.refresh_selected_actions()
         elif self.active_page == "saved":
@@ -2557,6 +2589,7 @@ class CarScoutApp(tk.Tk):
         ttk.Label(outer, text="Saved cars stay on this computer. Select a row for actions.", style="Sub.TLabel").pack(anchor="w", pady=(4, 15))
 
         raws = store.list_saved()
+        self.saved_ids = {str(x.get("id")) for x in raws if isinstance(x, dict) and x.get("id")}
         saved_rows: list[tuple[VehicleListing, object]] = []
         f = SearchFilters(brand_preferences=self.brand_prefs if self.use_brand_prefs else {})
         for raw in raws:
@@ -2579,19 +2612,15 @@ class CarScoutApp(tk.Tk):
         table_card.columnconfigure(0, weight=1)
 
         columns = ("vehicle", "price", "mileage", "score", "dealer", "sources")
+        headings = {"vehicle": "Vehicle", "price": "Price", "mileage": "Mileage",
+                    "score": "Verdict", "dealer": "Dealer", "sources": "Sources"}
+        widths = {"vehicle": 300, "price": 100, "mileage": 110, "score": 170,
+                  "dealer": 230, "sources": 160}
         tree = ttk.Treeview(table_card, columns=columns, show="headings", selectmode="browse")
-        tree.heading("vehicle", text="Vehicle")
-        tree.heading("price", text="Price")
-        tree.heading("mileage", text="Mileage")
-        tree.heading("score", text="Verdict")
-        tree.heading("dealer", text="Dealer")
-        tree.heading("sources", text="Sources")
-        tree.column("vehicle", width=300, minwidth=220, anchor="w", stretch=True)
-        tree.column("price", width=100, minwidth=85, anchor="e", stretch=False)
-        tree.column("mileage", width=110, minwidth=90, anchor="e", stretch=False)
-        tree.column("score", width=170, minwidth=140, anchor="w", stretch=False)
-        tree.column("dealer", width=230, minwidth=160, anchor="w", stretch=True)
-        tree.column("sources", width=160, minwidth=120, anchor="w", stretch=False)
+        for col in columns:
+            tree.heading(col, text=headings[col], command=lambda c=col: toggle_sort(c))
+            tree.column(col, width=widths[col], minwidth=90, anchor="w",
+                        stretch=col in {"vehicle", "dealer"})
 
         ybar = ttk.Scrollbar(table_card, orient="vertical", command=tree.yview)
         xbar = ttk.Scrollbar(table_card, orient="horizontal", command=tree.xview)
@@ -2601,17 +2630,49 @@ class CarScoutApp(tk.Tk):
         xbar.grid(row=1, column=0, sticky="ew")
 
         saved_by_iid: dict[str, tuple[VehicleListing, object]] = {}
-        for idx, (v, b) in enumerate(saved_rows):
-            iid = f"saved-{idx}"
-            saved_by_iid[iid] = (v, b)
-            tree.insert("", "end", iid=iid, values=(
-                f"{v.year} {v.make} {v.model} {v.trim}".strip(),
-                money(v.price),
-                f"{number(v.mileage)} mi",
-                f"{b.recommendation} {b.purchase_score:.0f}/100",
-                state_text(v.dealer),
-                listing_source_text(v),
-            ))
+        sort_state = {"column": None, "descending": False}
+
+        def iid_for(v: VehicleListing) -> str:
+            return "saved-" + hashlib.sha256(str(v.id).encode()).hexdigest()[:24]
+
+        def render(preferred: str | None = None) -> None:
+            rows = (sorted_saved_rows(saved_rows, sort_state["column"], sort_state["descending"])
+                    if sort_state["column"] else list(saved_rows))
+            children = tree.get_children("")
+            if children:
+                tree.delete(*children)
+            saved_by_iid.clear()
+            for v, b in rows:
+                iid = iid_for(v)
+                saved_by_iid[iid] = (v, b)
+                tree.insert("", "end", iid=iid, values=(
+                    f"{v.year} {v.make} {v.model} {v.trim}".strip(),
+                    money(v.price),
+                    f"{number(v.mileage)} mi",
+                    f"{b.recommendation} {b.purchase_score:.0f}/100",
+                    state_text(v.dealer),
+                    listing_source_text(v),
+                ))
+            for col in columns:
+                indicator = (" ▼" if sort_state["descending"] else " ▲") if col == sort_state["column"] else ""
+                tree.heading(col, text=headings[col] + indicator)
+            # Selection is keyed by the vehicle, so it survives sorting and refreshes.
+            target = preferred if preferred in saved_by_iid else next(iter(saved_by_iid), None)
+            if target:
+                tree.selection_set(target)
+                tree.focus(target)
+                tree.see(target)
+            update_actions()
+
+        def toggle_sort(column: str) -> None:
+            selected = tree.selection()
+            keep = selected[0] if selected else None
+            if sort_state["column"] == column:
+                sort_state["descending"] = not sort_state["descending"]
+            else:
+                sort_state["column"] = column
+                sort_state["descending"] = column == "score"
+            render(keep)
 
         actions = ttk.Frame(outer, style="Bg.TFrame")
         actions.pack(fill="x", pady=(10, 0))
@@ -2652,10 +2713,7 @@ class CarScoutApp(tk.Tk):
         tree.bind("<Double-1>", lambda _e: (self.show_vehicle(selected_vehicle()) if selected_vehicle() else None))
         # Treeview has native wheel scrolling on Windows; keep the scrollbar permanently
         # visible so Saved remains obviously scrollable even with large libraries.
-        if saved_rows:
-            tree.selection_set("saved-0")
-            tree.focus("saved-0")
-            update_actions()
+        render()
 
     def _check_app_update(self, token=None):
         if self._update_busy:

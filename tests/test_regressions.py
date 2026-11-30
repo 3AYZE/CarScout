@@ -712,3 +712,178 @@ def test_unknown_display_is_dash():
     other=car(id="known",original_msrp=20000,original_msrp_confidence="verified")
     for reverse in (False,True):
         assert sorted_vehicle_rows([(v,b),(other,b)],"original_msrp",reverse)[0][0].id=="known"
+
+
+
+# ---------------------------------------------------------------------------
+# v0.39 — identity coverage, saved-table sorting, reference cache, discovery bound
+# ---------------------------------------------------------------------------
+
+def test_identity_coverage_floors():
+    from app.vehicle_identity import MODEL_FAMILIES, DISCONTINUED_MODEL_END_YEAR
+    assert len(MODEL_FAMILIES) >= 58
+    assert sum(len(v) for v in MODEL_FAMILIES.values()) >= 600
+    assert len(DISCONTINUED_MODEL_END_YEAR) >= 55
+    assert all(isinstance(v, tuple) and v for v in MODEL_FAMILIES.values())
+
+
+@pytest.mark.parametrize("title,expected", [
+    ("2021 Kia Rio S", (2021, "Kia", "Rio", "S")),
+    ("2019 Nissan Rogue Sport SV", (2019, "Nissan", "Rogue Sport", "SV")),
+    ("2018 Volkswagen Golf SportWagen SE", (2018, "Volkswagen", "Golf SportWagen", "SE")),
+    ("2019 Fiat 500X Trekking", (2019, "Fiat", "500X", "Trekking")),
+    ("2016 Honda CR-Z EX", (2016, "Honda", "CR-Z", "EX")),
+    ("2020 Toyota C-HR LE", (2020, "Toyota", "C-HR", "LE")),
+    ("2017 Hyundai Ioniq Hybrid SEL", (2017, "Hyundai", "Ioniq", "Hybrid SEL")),
+    ("2022 Mitsubishi Mirage G4 ES", (2022, "Mitsubishi", "Mirage G4", "ES")),
+    ("2017 Chrysler Town & Country Touring", (2017, "Chrysler", "Town & Country", "Touring")),
+])
+def test_new_model_families_split(title, expected):
+    assert split_vehicle_title(title) == expected
+
+
+def test_make_aliases_are_canonical():
+    from app.vehicle_identity import canonical_make
+    assert canonical_make("Chevy") == "Chevrolet"
+    assert canonical_make("VW") == "Volkswagen"
+    assert canonical_make("Mercedes") == "Mercedes-Benz"
+    assert canonical_make("Fiat") == "Fiat"
+
+
+def test_new_lifecycle_entries():
+    from app.vehicle_identity import is_known_discontinued
+    assert is_known_discontinued("Kia", "Rio", YEAR)[0]
+    assert is_known_discontinued("Honda", "Fit", YEAR)[0]
+    assert is_known_discontinued("Toyota", "C-HR", YEAR)[0]
+    assert not is_known_discontinued("Honda", "Civic", YEAR)[0]
+    assert not is_known_discontinued("Kia", "K5", YEAR)[0]
+
+
+def test_new_model_classification():
+    from app.vehicle_options import body_style, fuel_type
+    assert body_style(car(make="Volkswagen", model="Golf SportWagen", trim="SE")) == "Wagon"
+    assert body_style(car(make="Fiat", model="500X", trim="")) == "SUV / Crossover"
+    assert fuel_type(car(make="Fiat", model="500e", trim="")) == "Electric"
+    # An unidentified body style must not be guessed for an explicit filter.
+    assert body_style(car(make="Kia", model="Rio", trim="LX")) == ""
+
+
+def test_saved_rows_sort_with_missing_last():
+    from desktop_app import sorted_saved_rows
+    a = car(id="a", price=9000, mileage=70000, dealer="Alpha Motors")
+    b = car(id="b", price=25000, mileage=9000, dealer="")
+    c = car(id="c", price=12000, mileage=30000, dealer="Charlie Cars")
+    rows = [(a, score(a, SearchFilters())), (b, score(b, SearchFilters())), (c, score(c, SearchFilters()))]
+    assert [v.id for v, _b in sorted_saved_rows(rows, "price")] == ["a", "c", "b"]
+    assert [v.id for v, _b in sorted_saved_rows(rows, "price", True)] == ["b", "c", "a"]
+    assert [v.id for v, _b in sorted_saved_rows(rows, "mileage", True)] == ["a", "c", "b"]
+    # A missing dealer stays at the bottom in both directions.
+    assert [v.id for v, _b in sorted_saved_rows(rows, "dealer")][-1] == "b"
+    assert [v.id for v, _b in sorted_saved_rows(rows, "dealer", True)][-1] == "b"
+    assert sorted_saved_rows(rows, "unknown-column") == rows
+
+
+def test_reference_cache_invalidated_by_writes(catalog):
+    store.init()
+    store.clear_reference_cache()
+    assert store.get_vehicle_reference("cache|probe") is None
+    store.set_vehicle_reference("cache|probe", {"original_msrp": 20000})
+    assert store.get_vehicle_reference("cache|probe")["original_msrp"] == 20000
+    store.set_vehicle_reference("cache|probe", {"original_msrp": 21000})
+    assert store.get_vehicle_reference("cache|probe")["original_msrp"] == 21000
+    store.clear_reference_cache()
+    assert store.get_vehicle_reference("cache|probe")["original_msrp"] == 21000
+
+
+def test_reference_cache_is_bounded(catalog):
+    store.init()
+    store.clear_reference_cache()
+    for i in range(store._REF_CACHE_LIMIT + 40):
+        store._REF_CACHE[(f"k{i}", 3650)] = (0.0, None)
+    store.get_vehicle_reference("trigger")
+    assert len(store._REF_CACHE) <= store._REF_CACHE_LIMIT
+
+
+def test_discovery_candidates_are_bounded():
+    from app.providers.live import WebDiscoveryProvider
+
+    class _Result:
+        mode = "requests"
+        final_url = ""
+
+        def __init__(self, html):
+            self.html = html
+
+    links = "".join(
+        f'<li class="b_algo"><h2><a href="https://dealer{i}.example.com/used-vehicle-{i}">x</a></h2></li>'
+        for i in range(40)
+    )
+
+    class _Fetcher:
+        def fetch(self, url, **kwargs):
+            return _Result(f"<html><body><ul>{links}</ul></body></html>")
+
+    provider = WebDiscoveryProvider()
+    provider.fetcher = _Fetcher()
+    urls = provider._discover(SearchFilters(location="Las Vegas, NV"))
+    assert len(urls) == WebDiscoveryProvider.MAX_CANDIDATES
+    assert len(set(urls)) == len(urls)
+
+
+
+def test_owned_catalog_raw_update_needs_no_token(catalog, monkeypatch):
+    """Catalog data updates without the app EXE and without a personal token."""
+    from app import owned_catalog as oc
+    import csv
+    import io
+    oc.ensure()
+    rows = list(csv.reader(io.StringIO(oc.SEED.read_text(encoding="utf-8"))))
+    revision = str(int(rows[1][0]) + 1)
+    for row in rows[1:]:
+        row[0] = revision
+    out = io.StringIO()
+    csv.writer(out).writerows(rows)
+    data = out.getvalue().encode()
+    calls = []
+
+    class Response:
+        status_code = 200
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *args):
+            pass
+
+        def raise_for_status(self):
+            pass
+
+        def iter_content(self, size):
+            return [data]
+
+    def get(url, **kwargs):
+        calls.append(url)
+        assert "raw.githubusercontent.com" in url
+        assert "Authorization" not in (kwargs.get("headers") or {})
+        return Response()
+
+    monkeypatch.setattr(oc.requests, "get", get)
+    assert oc.sync("")
+    assert len(calls) == 1
+    assert oc.stats() == len(rows) - 1
+
+
+def test_owned_catalog_raw_failure_keeps_previous_data(catalog, monkeypatch):
+    from app import owned_catalog as oc
+    oc.ensure()
+    before = oc.stats()
+
+    def get(url, **kwargs):
+        raise oc.requests.ConnectionError("network down")
+
+    monkeypatch.setattr(oc.requests, "get", get)
+    # Both the raw and authenticated paths fail, so the failure surfaces to the UI
+    # (which reports it) while the previously installed catalog stays intact.
+    with pytest.raises(oc.requests.RequestException):
+        oc.sync("")
+    assert oc.stats() == before

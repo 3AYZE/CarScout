@@ -125,10 +125,6 @@ def lookup(v):
         trim=re.sub(r"\s+EAWD$","",trim,flags=re.I)
     if mk=="mercedesbenz" and md=="gla":
         trim=re.sub(r"^GLA\s+","",trim,flags=re.I)
-    if mk=="nissan" and md=="rogue":
-        # 2023.5 can have a different MSRP. Preserve the marker, don't promote
-        # the ordinary model-year price to a verified trim quote.
-        pass
     if (mk=="toyota" and md in ("corolla","corollahatchback","camry","corollacross","rav4")) or (mk=="mazda" and md=="mazda3"):
         trim=re.sub(r"\b(?:CVT|Automatic|Auto)\b"," ",trim,flags=re.I)
         trim=re.sub(r"\b(?:FWD|AWD|RWD|4WD)\b"," ",trim,flags=re.I)
@@ -173,9 +169,41 @@ def lookup(v):
     if out: out.update(catalog_match="carscout_owned",status="bundled")
     return out
 
+def _download_raw(cancel):
+    """Fetch the data-only CSV over raw.githubusercontent (no API quota, no token).
+
+    The catalog file is public data. Reading it through the raw host keeps routine
+    catalog updates working without a personal token or GitHub API rate limit; the
+    Contents API below stays as the authenticated fallback.
+    """
+    from . import updater
+    url = f"https://raw.githubusercontent.com/{updater.REPO}/{BRANCH}/{REPO_PATH}"
+    data = bytearray()
+    with requests.get(url, headers={"User-Agent": "CarScout-Catalog", "Accept": "text/csv"},
+                      timeout=(5, 12), stream=True) as response:
+        updater._check_response(response)
+        for chunk in response.iter_content(65536):
+            if cancel():
+                raise TimeoutError("Catalog download cancelled")
+            data.extend(chunk)
+            if len(data) > MAX_BYTES:
+                raise ValueError("Catalog exceeds the 1 MiB safety limit")
+    if not data:
+        raise ValueError("Catalog response was empty")
+    return bytes(data)
+
+
 def sync(token="",cancel=lambda:False):
     from . import updater
     ensure()
+    if not token:
+        try:
+            data = _download_raw(cancel)
+        except (updater.AccessRequired, RuntimeError, ValueError, OSError, TimeoutError, requests.RequestException):
+            data = None
+        else:
+            if cancel(): return False
+            return install(data)
     url=f"{updater.API}/contents/{REPO_PATH}"
     with requests.get(url,params={"ref":BRANCH},headers=updater._headers(token),timeout=(5,12)) as response:
         updater._check_response(response)

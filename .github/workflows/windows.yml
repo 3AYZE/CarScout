@@ -30,7 +30,10 @@ jobs:
       - name: Build portable executable
         shell: pwsh
         run: |
-          python -m PyInstaller --noconfirm --clean --onefile --windowed --name CarScout --paths _internal --add-data "_internal/app/catalog_seed;app/catalog_seed" --add-data "_internal/app/catalog_owned;app/catalog_owned" --collect-all pydantic CarScoutFree.pyw
+          python -m PyInstaller --noconfirm --clean --onefile --windowed --name CarScout --paths _internal --add-data "_internal/app/catalog_seed;app/catalog_seed" --add-data "_internal/app/catalog_owned;app/catalog_owned" --collect-all pydantic `
+            --exclude-module tkinter.test --exclude-module pydoc --exclude-module doctest `
+            --exclude-module pytest --exclude-module numpy --exclude-module matplotlib `
+            --exclude-module scipy --exclude-module pandas CarScoutFree.pyw
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - name: Smoke test packaged executable
         shell: pwsh
@@ -40,6 +43,28 @@ jobs:
           if (!$p.WaitForExit(90000)) { $p.Kill(); throw "Packaged app did not exit after smoke test" }
           if ($p.ExitCode -ne 0) { throw "Packaged app exited with $($p.ExitCode)" }
           if (!(Test-Path "$env:LOCALAPPDATA/CarScoutFree/carscout.db")) { throw "Packaged app did not initialize its database" }
+      - name: Report build metrics
+        shell: pwsh
+        run: |
+          $exe = Get-Item dist/CarScout.exe
+          $env:LOCALAPPDATA = Join-Path $env:RUNNER_TEMP "CarScoutMetrics"
+          $sw = [Diagnostics.Stopwatch]::StartNew()
+          $p = Start-Process -FilePath (Resolve-Path dist/CarScout.exe) -ArgumentList "--smoke-test" -PassThru
+          Start-Sleep -Milliseconds 1200
+          $mem = 0
+          try {
+            $mem = (Get-Process -Name CarScout -ErrorAction Stop | Measure-Object WorkingSet64 -Sum).Sum
+          } catch { }
+          if (!$p.WaitForExit(90000)) { $p.Kill(); throw "Metrics run timed out" }
+          $sw.Stop()
+          $lines = @(
+            ("EXE size: {0:N0} bytes ({1:N2} MiB)" -f $exe.Length, ($exe.Length / 1MB)),
+            ("Smoke wall time: {0:N2} s (includes a fixed 1.8 s idle wait)" -f $sw.Elapsed.TotalSeconds),
+            ("Cold start to interactive window: about {0:N2} s" -f [Math]::Max(0, $sw.Elapsed.TotalSeconds - 1.8)),
+            ("Working set of all CarScout processes at ~1.2 s: {0:N1} MiB" -f ($mem / 1MB))
+          )
+          "### Build metrics" | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append -Encoding utf8
+          $lines | ForEach-Object { Write-Host $_; "- $_" | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append -Encoding utf8 }
       - name: Generate update manifest
         shell: pwsh
         run: |
