@@ -116,13 +116,18 @@ jobs:
             if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
             $changed = @(git diff --name-only $env:GITHUB_SHA FETCH_HEAD)
             if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-            $code = @($changed | Where-Object { $_ -notmatch '^_internal/app/catalog_owned/[^/]+\.csv$' })
+            $code = @($changed | Where-Object { $_ -notmatch '^(README\.md$|docs/|_internal/app/catalog_owned/[^/]+\.csv$)' })
             if ($code.Count -gt 0) { Write-Host "Superseded code build; skipping rolling publication."; exit 0 }
           }
           gh release view rolling --repo $env:GITHUB_REPOSITORY 2>$null
           if ($LASTEXITCODE -ne 0) {
-            gh release create rolling --repo $env:GITHUB_REPOSITORY --target $env:GITHUB_SHA --title "CarScout — Windows download" --notes "Permanent Windows download. The same executable and update manifest are replaced by verified builds. In the app, use Settings > Check for updates." --prerelease
+            gh release create rolling --repo $env:GITHUB_REPOSITORY --target $env:GITHUB_SHA --title "CarScout — Windows download" --notes "Download CarScout.exe and keep it in a user-writable folder. The same executable and update manifest are replaced by verified builds. In the app, use Settings > Check for updates."
             if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          }
+          else {
+            # A published release, not a prerelease, is the one GitHub shows on the repository page.
+            '{"prerelease":false,"make_latest":"true"}' | gh api --method PATCH "repos/$env:GITHUB_REPOSITORY/releases/tags/rolling" --input - | Out-Null
+            if ($LASTEXITCODE -ne 0) { Write-Host "Could not mark the rolling release as the latest published download." }
           }
           gh release upload rolling dist/CarScout.exe --repo $env:GITHUB_REPOSITORY --clobber
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }

@@ -12,8 +12,10 @@ Requires Python 3.11+ with Tkinter. `python -m pip install -r requirements.txt`,
 
 ## Windows EXE
 
-Download **CarScout.exe** once from the [rolling Windows download](https://github.com/3AYZE/CarScout/releases/tag/rolling)
-and put it in a user-writable folder. It bundles Python and its dependencies
+The repository page lists one published release, **CarScout — Windows download**
+(tag `rolling`), whose assets are `CarScout.exe` and `update.json`. Download
+[CarScout.exe](https://github.com/3AYZE/CarScout/releases/download/rolling/CarScout.exe)
+once and put it in a user-writable folder. It bundles Python and its dependencies
 (about 26 MiB). In Settings → App updates → Check for updates, review the offered
 build and confirm. The updater validates size, SHA-256 and the executable header,
 keeps the previous executable, and rolls back if the new build does not confirm
