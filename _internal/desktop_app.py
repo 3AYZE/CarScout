@@ -1524,6 +1524,14 @@ class CarScoutApp(tk.Tk):
         self.search_button = ttk.Button(topbar, text="Search", style="Primary.TButton", command=self.run_search)
         self.search_button.grid(row=0, column=1, padx=(8, 0))
         ttk.Button(topbar, text="Import Listing URL", command=self.import_url).grid(row=0, column=2, padx=(8, 0))
+        def open_marketplace():
+            from app.marketplace_import import mount
+            existing = getattr(self, "_marketplace_panel", None)
+            if existing is not None and existing.winfo_exists():
+                existing.destroy()
+                return
+            self._marketplace_panel = mount(topbar, self, {"SURFACE": SURFACE, "TEXT": TEXT})
+        ttk.Button(topbar, text="Marketplace", command=open_marketplace).grid(row=0, column=3, padx=(8, 0))
 
         # Left: compact, independently scrollable filters.
         sidebar = ScrollFrame(outer, surface=True, border=True)
