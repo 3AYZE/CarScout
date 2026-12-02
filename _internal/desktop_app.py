@@ -1873,6 +1873,9 @@ class CarScoutApp(tk.Tk):
 
     def rerank_results(self):
         if not self.live_results and not self.imported:
+            self.current_results=[]
+            self._current_result_keys=set()
+            self.render_results()
             return
         try:
             f = self._filters()

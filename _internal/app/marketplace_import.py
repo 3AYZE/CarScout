@@ -1,7 +1,11 @@
 """In-window, user-initiated Facebook listing import. No automated collection."""
 import re
+import csv
+from dataclasses import dataclass
+from pathlib import Path
+from datetime import date
 import tkinter as tk
-from tkinter import ttk
+from tkinter import ttk, filedialog
 from urllib.parse import urlsplit
 import webbrowser
 
@@ -24,10 +28,29 @@ def parse_input(raw):
     if raw=="free": return 0
     if not re.fullmatch(r"\$?\s*\d[\d,]*(?:\.\d+)?\s*k?",raw):
         raise ValueError("Enter a numeric amount, or leave it empty if absent.")
-    return number(raw.lstrip("$"))
+    value=number(raw.lstrip("$"))
+    if not 0<=value<=10000000: raise ValueError("Amount outside supported range.")
+    return value
 
 
-def build_candidate(url,title,description,price,mileage,city,state):
+@dataclass(frozen=True)
+class ImportOutcome:
+    status: str
+    reason: str
+    url: str
+    title: str
+    price: int | None = None
+    mileage: int | None = None
+    vehicle: VehicleListing | None = None
+
+
+def identify(title):
+    title=re.sub(r'(\b(?:19|20)\d{2}\s+BMW\s+)(M?[234578]\d{2}[ide](?:\s*xDrive)?)(?=\s|$)',
+        lambda m:m[1]+re.search(r'[234578]',m[2]).group()+" Series "+m[2],title,flags=re.I)
+    return split_vehicle_title(title)
+
+
+def inspect_candidate(url,title,description,price,mileage,city,state):
     url,key=listing_url(url)
     if not description.strip():
         raise ValueError("Paste the complete description (or explicitly enter 'No description provided').")
@@ -35,22 +58,76 @@ def build_candidate(url,title,description,price,mileage,city,state):
         raise ValueError("Listing text is too long.")
     status,reason,actual,miles=analyze(title,description,price,mileage)
     if status!="accept":
-        return None,reason
-    year,make,model,trim=split_vehicle_title(title)
-    if not year or make=="Unknown" or model not in known_models(make):
-        return None,"Vehicle make/model could not be matched confidently."
+        return ImportOutcome(status,reason,url,title)
+    year,make,model,trim=identify(title)
+    if not year or not 1900<=year<=date.today().year+1 or make=="Unknown" or model not in known_models(make):
+        return ImportOutcome("review","Vehicle make/model could not be matched confidently.",url,title,actual,miles)
     if actual==0:
-        return None,"Free vehicle candidate ($0). Confirm directly; kept out of paid-car rankings."
+        return ImportOutcome("review","Free vehicle candidate ($0). Confirm directly; excluded from paid-car rankings.",url,title,0,miles)
     if miles is None:
-        return None,"Mileage missing; current CarScout model requires actual vehicle mileage."
+        return ImportOutcome("review","Mileage missing; verify actual chassis mileage before ranking.",url,title,actual,None)
     if not city.strip() or not re.fullmatch(r"[A-Za-z]{2}",state.strip()):
-        return None,"Enter the actual vehicle city and two-letter state from the listing."
-    return VehicleListing(id="facebook:"+key,year=year,make=make,model=model,trim=trim,
+        return ImportOutcome("review","Enter the actual vehicle city and two-letter state from the listing.",url,title,actual,miles)
+    from .evidence import disclosed_issues
+    vehicle=VehicleListing(id="facebook:"+key,year=year,make=make,model=model,trim=trim,
         price=actual,mileage=miles,city=city.strip(),state=state.strip().upper(),
         source="Facebook Marketplace",source_url=url,source_links={"Facebook Marketplace":url},
         availability_status="Seller listing — unverified",fuel_grade="",
         condition_notes="User-imported listing; seller claims and availability are not independently verified.\n"+description,
-        data_sources={"price":"reported","mileage":"reported","year":"reported","make":"reported","model":"reported"}),reason
+        repair_issues=disclosed_issues(description),
+        data_sources={"price":"reported","mileage":"reported","year":"reported","make":"reported","model":"reported"})
+    return ImportOutcome("accept",reason,url,title,actual,miles,vehicle)
+
+
+def build_candidate(url,title,description,price,mileage,city,state):
+    outcome=inspect_candidate(url,title,description,price,mileage,city,state)
+    return outcome.vehicle,outcome.reason
+
+
+CSV_FIELDS=("url","title","description","price","mileage","city","state")
+MAX_IMPORT_BYTES=8*1024*1024
+
+
+def read_batch(path):
+    """Read a local, explicitly selected file; never contact Facebook."""
+    path=Path(path)
+    if path.stat().st_size>MAX_IMPORT_BYTES:
+        raise ValueError("CSV exceeds the 8 MiB safety limit; split it into smaller files.")
+    outcomes={}
+    invalid=[]
+    with path.open(encoding="utf-8-sig",newline="") as stream:
+        reader=csv.DictReader(stream)
+        if not reader.fieldnames or not set(CSV_FIELDS).issubset(reader.fieldnames):
+            raise ValueError("CSV columns required: "+", ".join(CSV_FIELDS))
+        for row in reader:
+            try:
+                if None in row or any(row.get(k) is None for k in CSV_FIELDS):
+                    raise ValueError("Malformed CSV row.")
+                v=inspect_candidate(row["url"],row["title"],row["description"],parse_input(row["price"]),parse_input(row["mileage"]),row["city"],row["state"])
+                outcomes[v.url]=v
+            except (ValueError,OverflowError) as exc:
+                invalid.append((reader.line_num,str(exc)))
+                try:
+                    url,_=listing_url(row.get("url") or "")
+                    outcomes[url]=ImportOutcome("review",str(exc),url,(row.get("title") or "")[:500])
+                except ValueError: pass
+    return list(outcomes.values()),invalid
+
+
+def apply_outcomes(app,outcomes):
+    by_url={v.source_url:v for v in app.imported if v.source=="Facebook Marketplace"}
+    other=[v for v in app.imported if v.source!="Facebook Marketplace"]
+    review=getattr(app,"_marketplace_review",{})
+    for item in outcomes:
+        by_url.pop(item.url,None)
+        review.pop(item.url,None)
+        if item.vehicle is not None:
+            by_url[item.url]=item.vehicle
+        elif item.status=="review":
+            review[item.url]=item
+    app._marketplace_review=review
+    app.imported=other+list(by_url.values())
+    app.rerank_results()
 
 
 def mount(parent, app, palette):
@@ -59,6 +136,7 @@ def mount(parent, app, palette):
     panel.columnconfigure(1,weight=1)
     panel.columnconfigure(3,weight=1)
     fields={}
+    panel._marketplace_fields=fields
     for label,key,r,c in [("Listing URL","url",1,0),("Vehicle title","title",2,0),("Advertised price","price",3,0),("Vehicle miles","miles",3,2),("City","city",4,0),("State","state",4,2)]:
         ttk.Label(panel,text=label).grid(row=r,column=c,sticky="w",padx=(0,6),pady=2)
         e=ttk.Entry(panel)
@@ -69,20 +147,49 @@ def mount(parent, app, palette):
     ttk.Label(panel,text="Full description").grid(row=5,column=0,sticky="nw",pady=4)
     description=tk.Text(panel,height=5,wrap="word",background=palette["SURFACE"],foreground=palette["TEXT"],insertbackground=palette["TEXT"])
     description.grid(row=5,column=1,columnspan=3,sticky="ew",pady=4)
+    panel._marketplace_description=description
     result=tk.StringVar(value="Only qualified listings can enter CarScout. Verify seller claims separately.")
     ttk.Label(panel,textvariable=result,wraplength=640).grid(row=7,column=0,columnspan=4,sticky="w")
+    review_tree=ttk.Treeview(panel,columns=("title","price","mileage","reason"),show="headings",height=3)
+    for col,width in (("title",165),("price",70),("mileage",75),("reason",270)):
+        review_tree.heading(col,text=col.title())
+        review_tree.column(col,width=width,stretch=col=="reason")
+    review_tree.grid(row=8,column=0,columnspan=4,sticky="ew",pady=4)
+    review_urls={}
+    def refresh_review():
+        review_tree.delete(*review_tree.get_children())
+        review_urls.clear()
+        for i,item in enumerate(getattr(app,"_marketplace_review",{}).values()):
+            iid=str(i);review_urls[iid]=item.url
+            review_tree.insert("","end",iid=iid,values=(item.title,"-" if item.price is None else "$"+format(item.price,","),"-" if item.mileage is None else format(item.mileage,","),item.reason))
+    def open_review(_event=None):
+        selected=review_tree.selection()
+        if selected: webbrowser.open(review_urls[selected[0]])
+    review_tree.bind("<Double-1>",open_review)
     def submit():
         try:
             vals={k:v.get() for k,v in fields.items()}
-            v,reason=build_candidate(vals["url"],vals["title"],description.get("1.0","end-1c"),parse_input(vals["price"]),parse_input(vals["miles"]),vals["city"],vals["state"])
-            if v is None:
-                result.set("Not imported: "+reason)
-                return
-            app.imported=[old for old in app.imported if old.id!=v.id]+[v]
-            app.rerank_results()
-            result.set("Imported: "+str(v.year)+" "+v.make+" "+v.model+" — $"+format(v.price,",")+". Seller-reported; existing filters still apply.")
+            item=inspect_candidate(vals["url"],vals["title"],description.get("1.0","end-1c"),parse_input(vals["price"]),parse_input(vals["miles"]),vals["city"],vals["state"])
+            apply_outcomes(app,[item])
+            refresh_review()
+            result.set(("Imported: "+item.title+" — $"+format(item.price,",")+". Seller-reported; filters still apply.") if item.vehicle is not None else item.status.title()+": "+item.reason)
         except (ValueError,OverflowError) as exc:
             result.set(str(exc))
+    def batch():
+        path=filedialog.askopenfilename(parent=panel,filetypes=[("CSV files","*.csv")])
+        if not path: return
+        try:
+            outcomes,invalid=read_batch(path)
+            apply_outcomes(app,outcomes);refresh_review()
+            counts={key:sum(x.status==key for x in outcomes) for key in ("accept","review","reject")}
+            result.set("Imported %d · Review %d · Rejected %d · Invalid rows %d"%(counts["accept"],counts["review"],counts["reject"],len(invalid)))
+        except (OSError,ValueError,OverflowError,csv.Error) as exc:
+            result.set(str(exc))
+    panel._marketplace_submit=submit
+    panel._marketplace_result=result
+    panel._marketplace_review_tree=review_tree
     ttk.Button(panel,text="Validate & import",style="Primary.TButton",command=submit).grid(row=6,column=1,sticky="w",pady=4)
+    ttk.Button(panel,text="Import CSV",command=batch).grid(row=6,column=2,sticky="w",pady=4)
     ttk.Button(panel,text="Close",command=panel.destroy).grid(row=6,column=3,sticky="e")
+    refresh_review()
     return panel

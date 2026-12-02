@@ -1,7 +1,7 @@
 name: Windows rolling EXE
 on:
   push:
-    branches: [codex/catalog-reliability-v024]
+    branches: [codex/catalog-reliability-v024, codex/marketplace-import-poc]
     paths-ignore:
       - "_internal/app/catalog_owned/*.csv"
       - "docs/**"

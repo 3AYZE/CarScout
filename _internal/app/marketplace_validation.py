@@ -13,6 +13,10 @@ def number(s):
     return round(float(s.rstrip('k').strip())*(1000 if s.endswith('k') else 1))
 
 def analyze(title,desc,price,miles=None,status='available'):
+    from datetime import date
+    if len(title)>500 or len(desc)>50000: return ('review','Listing text too long',None,None)
+    if price is not None and (type(price) is not int or price<0): return ('review','Invalid advertised price',None,None)
+    if miles is not None and (type(miles) is not int or not 0<=miles<=500000): return ('review','Invalid advertised mileage',None,None)
     t=title.lower()
     d=desc.lower().replace('’',"'").replace('–','-').replace('—','-')
     d=re.sub(r'\b(\d+(?:\.\d+)?)\s+grand\b',r'\1k',d)
@@ -58,7 +62,8 @@ def analyze(title,desc,price,miles=None,status='available'):
         return review('Conditional or incomplete cash purchase price')
     if hit(r'\b(?:both cars|both vehicles|each car|each vehicle|multiple cars available|several cars available|price (?:is )?for (?:one|each)|prices (?:start|starting) (?:at|from)|starting at\s*\$|from\s*\$\s*\d)\b',d):
         return review('Listing scope ambiguous')
-    if not hit(r'\b(?:19\d{2}|20[0-3]\d)\b',t):
+    year_match=re.search(r'\b(?:19\d{2}|20\d{2})\b',t)
+    if not year_match or not 1900<=int(year_match.group())<=date.today().year+1:
         return review('Vehicle year not established')
     d=re.sub(r'\b(?:was|previously|originally)\s*\$?\s*'+NUM+r'\s*[,;]?\s*(?:but\s+)?(?:now|reduced to|down to)\s*(?=\$?\s*\d)','actual price ',d)
     d=re.sub(r'\b(?:price reduced to|reduced price|new asking price|current asking price|current price|price firm at|my lowest price is|actual asking price|true price|real asking price|correct asking price|my asking price|buy it for|take it for|i want)\s*(?:is\s*)?[:=]?\s*(?=\$?\s*\d)','actual price ',d)
@@ -80,13 +85,17 @@ def analyze(title,desc,price,miles=None,status='available'):
     if actual is None and unclear: return review('No clear full purchase price')
     free_claim=hit(r'\b(?:genuinely free|no payment required|giving (?:the car|it) away(?: for free)?|free car|(?:car|vehicle|it) is free|free to (?:a )?good home|free,? must (?:tow|pick up)|free of charge)\b') or bool(re.fullmatch(r'free[.! ]*',d.strip())) or hit(r'\bfree\s+(?:19\d{2}|20[0-3]\d)\b',t)
     free_conditions=hit(r'\b(?:trade|deposit|fees?|with purchase|free delivery|free shipping|free inspection|not free|free (?:if|when|after)|just pay|only pay|pay (?:for )?(?:shipping|transport) upfront)\b')
+    if actual is not None and actual in (1,123,1234,999999):
+        return review('Explicit price resembles a placeholder')
     if actual is not None and actual>0: p=actual
     elif free_claim and not free_conditions and (price in (None,0) or actual==0): p=0
     elif actual==0 or price in (None,0,1,123,1234,999999): return review('Missing or placeholder price')
     else: p=price
-    if not isinstance(p,int) or p<0: return review('Invalid price')
+    if type(p) is not int or p<0 or p>10000000: return review('Invalid price')
     body=re.search(r'('+NUM+r')\s*(?:miles|mi)?\s*(?:on\s+(?:the\s+)?)?(?:body|chassis|odometer|car)\b',d)
     generic=re.findall(r'('+NUM+r')\s*(?:miles|mi)\b',d)
+    body_values={number(m.group(1)) for m in re.finditer(r'('+NUM+r')\s*(?:miles|mi)?\s*(?:on\s+(?:the\s+)?)?(?:body|chassis|odometer|car)\b',d)}
+    if len(body_values)>1: return review('Conflicting chassis mileage')
     if body:
         dm=number(body.group(1))
         if miles is not None and miles!=dm: return review('Conflicting mileage')

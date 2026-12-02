@@ -48,3 +48,78 @@ def test_adapter():
 def test_free_is_not_fabricated_paid_price():
     v,reason=build_candidate("https://www.facebook.com/marketplace/item/123/","2010 Toyota Camry","Free car, no payment required",0,50000,"Las Vegas","NV")
     assert v is None and "$0" in reason
+
+
+@pytest.mark.parametrize("title,desc,price,miles,expected",[
+    ("2020 BMW M340i","Actual price $1234",25000,40000,"review"),
+    ("2020 BMW M340i","80k on chassis, 90k on body",25000,None,"review"),
+    ("2020 BMW M340i","Actual price $28000",25000,-1,"review"),
+    ("2099 Toyota Camry","Actual price $28000",25000,40000,"review"),
+])
+def test_new_validation_guards(title,desc,price,miles,expected):
+    assert analyze(title,desc,price,miles)[0]==expected
+
+def test_bmw_badge_and_disclosures():
+    from app.marketplace_import import inspect_candidate
+    item=inspect_candidate("https://www.facebook.com/marketplace/item/123/","2020 BMW M340i xDrive","Actual price $28k. Brakes not working.",500,40000,"Las Vegas","NV")
+    assert item.vehicle is not None,item.reason
+    assert (item.vehicle.model,item.vehicle.trim,item.vehicle.price)==("3 Series","M340i xDrive",28000)
+    assert item.vehicle.repair_issues[0].safety_critical
+    from app.scoring import score
+    from app.models import SearchFilters
+    assert score(item.vehicle,SearchFilters()).recommendation=="AVOID"
+
+def test_review_queue_free_and_missing_and_stale():
+    from app.marketplace_import import inspect_candidate,apply_outcomes
+    from types import SimpleNamespace
+    app=SimpleNamespace(imported=[],rerank_results=lambda:None)
+    url="https://www.facebook.com/marketplace/item/123/"
+    args=(url,"2020 Toyota Camry")
+    paid=inspect_candidate(*args,"Actual price $18000",18000,50000,"Las Vegas","NV")
+    apply_outcomes(app,[paid]);assert len(app.imported)==1
+    free=inspect_candidate(*args,"Free car, no payment required",0,None,"Las Vegas","NV")
+    assert free.price==0 and free.mileage is None and free.vehicle is None
+    apply_outcomes(app,[free]);assert not app.imported and app._marketplace_review[url]==free
+    missing=inspect_candidate(*args,"Actual price $18000",18000,None,"Las Vegas","NV")
+    apply_outcomes(app,[missing]);assert app._marketplace_review[url].price==18000
+    sold=inspect_candidate(*args,"Already sold",18000,50000,"Las Vegas","NV")
+    apply_outcomes(app,[sold]);assert not app.imported and not app._marketplace_review
+
+def test_batch_last_snapshot_wins(tmp_path):
+    import csv
+    from app.marketplace_import import CSV_FIELDS,read_batch
+    p=tmp_path/"cars.csv"
+    with p.open("w",newline="",encoding="utf8") as out:
+        w=csv.writer(out);w.writerow(CSV_FIELDS)
+        w.writerow(["https://www.facebook.com/marketplace/item/123/","2020 Toyota Camry","Actual price $18000","500","50000","Las Vegas","NV"])
+        w.writerow(["https://m.facebook.com/marketplace/item/123/?ref=x","2020 Toyota Camry","Already sold","18000","50000","Las Vegas","NV"])
+        w.writerow(["https://www.facebook.com/marketplace/item/456/","2020 Toyota Camry","Free car, no payment required","0","","Las Vegas","NV"])
+        w.writerow(["invalid","2020 Toyota Camry","Actual price $18k","500","50000","Las Vegas","NV"])
+    results,invalid=read_batch(p)
+    assert [v.status for v in results]==["reject","review"]
+    assert len(invalid)==1
+    assert results[1].price==0
+
+def test_marketplace_windows_ui(tmp_path,monkeypatch):
+    if sys.platform!="win32": pytest.skip("Windows GUI test")
+    from app import store
+    monkeypatch.setattr(store,"DB",tmp_path/"carscout.db")
+    from desktop_app import CarScoutApp, DARK
+    from app.marketplace_import import mount
+    from tkinter import ttk
+    app=CarScoutApp()
+    try:
+        app.rerank_results=lambda:None
+        top=ttk.Frame(app);top.pack()
+        panel=mount(top,app,DARK)
+        for k,v in {"url":"https://www.facebook.com/marketplace/item/123/","title":"2020 Toyota Camry","price":"500","miles":"50000","city":"Las Vegas","state":"NV"}.items():
+            panel._marketplace_fields[k].insert(0,v)
+        panel._marketplace_description.insert("1.0","Actual price $18000")
+        panel._marketplace_submit()
+        assert app.imported[0].price==18000
+        panel._marketplace_description.delete("1.0","end")
+        panel._marketplace_description.insert("1.0","Already sold")
+        panel._marketplace_submit()
+        assert not app.imported
+        app.update_idletasks()
+    finally: app._on_close()
