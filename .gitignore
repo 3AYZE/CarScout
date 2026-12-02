@@ -1,0 +1,13 @@
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.venv/
+*.db
+*.db-wal
+*.db-shm
+bulk_catalog.json
+catalog_update_log.json
+
+/build/
+/dist/
+*.spec

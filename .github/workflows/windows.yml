@@ -1,0 +1,135 @@
+name: Windows rolling EXE
+on:
+  push:
+    branches: [codex/catalog-reliability-v024]
+    paths-ignore:
+      - "_internal/app/catalog_owned/*.csv"
+      - "docs/**"
+      - "README.md"
+  workflow_dispatch:
+permissions:
+  contents: write
+concurrency:
+  group: carscout-rolling-windows
+  cancel-in-progress: false
+jobs:
+  build:
+    runs-on: windows-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+          architecture: x64
+      - run: python -m pip install -r requirements.txt pytest "pyinstaller>=6.12,<7"
+      - run: python -m pytest -q
+      - name: Embed build identity
+        shell: pwsh
+        run: |
+          $version = (Select-String -Path _internal/app/build_info.py -Pattern '^VERSION = "([^"]+)"').Matches[0].Groups[1].Value
+          @("VERSION = ""$version""", "BUILD = $env:GITHUB_RUN_NUMBER", "COMMIT = ""$env:GITHUB_SHA""") | Set-Content -Encoding utf8 _internal/app/build_info.py
+      - name: Build portable executable
+        shell: pwsh
+        run: |
+          python -m PyInstaller --noconfirm --clean --onefile --windowed --name CarScout --paths _internal --add-data "_internal/app/catalog_seed;app/catalog_seed" --add-data "_internal/app/catalog_owned;app/catalog_owned" --collect-all pydantic `
+            --exclude-module tkinter.test --exclude-module pydoc --exclude-module doctest `
+            --exclude-module pytest --exclude-module numpy --exclude-module matplotlib `
+            --exclude-module scipy --exclude-module pandas CarScoutFree.pyw
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Smoke test packaged executable
+        shell: pwsh
+        run: |
+          $env:LOCALAPPDATA = Join-Path $env:RUNNER_TEMP "CarScoutSmoke"
+          $p = Start-Process -FilePath (Resolve-Path dist/CarScout.exe) -ArgumentList "--smoke-test" -PassThru
+          if (!$p.WaitForExit(90000)) { $p.Kill(); throw "Packaged app did not exit after smoke test" }
+          if ($p.ExitCode -ne 0) { throw "Packaged app exited with $($p.ExitCode)" }
+          if (!(Test-Path "$env:LOCALAPPDATA/CarScoutFree/carscout.db")) { throw "Packaged app did not initialize its database" }
+      - name: Report build metrics
+        shell: pwsh
+        run: |
+          $exe = Get-Item dist/CarScout.exe
+          $env:LOCALAPPDATA = Join-Path $env:RUNNER_TEMP "CarScoutMetrics"
+          $sw = [Diagnostics.Stopwatch]::StartNew()
+          $p = Start-Process -FilePath (Resolve-Path dist/CarScout.exe) -ArgumentList "--smoke-test" -PassThru
+          Start-Sleep -Milliseconds 1200
+          $mem = 0
+          try {
+            $mem = (Get-Process -Name CarScout -ErrorAction Stop | Measure-Object WorkingSet64 -Sum).Sum
+          } catch { }
+          if (!$p.WaitForExit(90000)) { $p.Kill(); throw "Metrics run timed out" }
+          $sw.Stop()
+          $lines = @(
+            ("EXE size: {0:N0} bytes ({1:N2} MiB)" -f $exe.Length, ($exe.Length / 1MB)),
+            ("Smoke wall time: {0:N2} s (includes a fixed 1.8 s idle wait)" -f $sw.Elapsed.TotalSeconds),
+            ("Cold start to interactive window: about {0:N2} s" -f [Math]::Max(0, $sw.Elapsed.TotalSeconds - 1.8)),
+            ("Working set of all CarScout processes at ~1.2 s: {0:N1} MiB" -f ($mem / 1MB))
+          )
+          "### Build metrics" | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append -Encoding utf8
+          $lines | ForEach-Object { Write-Host $_; "- $_" | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append -Encoding utf8 }
+      - name: Generate update manifest
+        shell: pwsh
+        run: |
+          python scripts/make_update_manifest.py dist/CarScout.exe
+      - name: Test frozen updater and saved-data preservation
+        shell: pwsh
+        run: |
+          $env:LOCALAPPDATA = Join-Path $env:RUNNER_TEMP "CarScoutSmoke"
+          python -c "import os,sqlite3,pathlib; p=pathlib.Path(os.environ['LOCALAPPDATA'])/'CarScoutFree'/'carscout.db'; c=sqlite3.connect(p); c.execute('INSERT OR REPLACE INTO settings(key,value) VALUES (?,?)',('updater_test_sentinel','12345')); c.commit()"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $root = Join-Path $env:RUNNER_TEMP "CarScoutReplaceTest"
+          New-Item -ItemType Directory -Path $root -Force | Out-Null
+          $stage = Join-Path $root ".carscout-update-test"
+          New-Item -ItemType Directory -Path $stage -Force | Out-Null
+          $target = Join-Path $root "CarScout.exe"
+          $helper = Join-Path $root "CarScoutUpdater.exe"
+          Copy-Item dist/CarScout.exe $target
+          Copy-Item dist/CarScout.exe $helper
+          Copy-Item dist/CarScout.exe (Join-Path $stage "new.exe")
+          $m = Get-Content dist/update.json -Raw | ConvertFrom-Json
+          $arguments = "--apply-update " + '"' + $target + '" "' + $stage + '" ' + $m.size + " " + $m.sha256 + " --smoke-test"
+          $p = Start-Process -FilePath $helper -ArgumentList $arguments -PassThru
+          if (!$p.WaitForExit(120000)) { $p.Kill(); throw "Frozen update helper timed out" }
+          if ($p.ExitCode -ne 0) { throw "Frozen update helper exited with $($p.ExitCode)" }
+          if (Test-Path $stage) { throw "Update did not confirm startup and clean staging" }
+          if ((Get-FileHash $target -Algorithm SHA256).Hash.ToLower() -ne $m.sha256) { throw "Replacement checksum mismatch" }
+          python -c "import os,sqlite3,pathlib; p=pathlib.Path(os.environ['LOCALAPPDATA'])/'CarScoutFree'/'carscout.db'; c=sqlite3.connect(p); assert c.execute('SELECT value FROM settings WHERE key=?',('updater_test_sentinel',)).fetchone()==('12345',)"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - uses: actions/upload-artifact@v4
+        with:
+          name: CarScout-Windows
+          path: |
+            dist/CarScout.exe
+            dist/update.json
+          retention-days: 90
+      - name: Publish to permanent rolling download
+        continue-on-error: true
+        if: github.ref == 'refs/heads/codex/catalog-reliability-v024'
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ secrets.CARSCOUT_PUBLISH_TOKEN || github.token }}
+        run: |
+          $head = gh api "repos/$env:GITHUB_REPOSITORY/git/ref/heads/codex/catalog-reliability-v024" --jq ".object.sha"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          if ($head.Trim() -ne $env:GITHUB_SHA) {
+            git fetch --no-tags origin codex/catalog-reliability-v024
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+            $changed = @(git diff --name-only $env:GITHUB_SHA FETCH_HEAD)
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+            $code = @($changed | Where-Object { $_ -notmatch '^(README\.md$|docs/|_internal/app/catalog_owned/[^/]+\.csv$)' })
+            if ($code.Count -gt 0) { Write-Host "Superseded code build; skipping rolling publication."; exit 0 }
+          }
+          gh release view rolling --repo $env:GITHUB_REPOSITORY 2>$null
+          if ($LASTEXITCODE -ne 0) {
+            gh release create rolling --repo $env:GITHUB_REPOSITORY --target $env:GITHUB_SHA --title "CarScout — Windows download" --notes "Download CarScout.exe and keep it in a user-writable folder. The same executable and update manifest are replaced by verified builds. In the app, use Settings > Check for updates."
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          }
+          else {
+            # A published release, not a prerelease, is the one GitHub shows on the repository page.
+            '{"prerelease":false,"make_latest":"true"}' | gh api --method PATCH "repos/$env:GITHUB_REPOSITORY/releases/tags/rolling" --input - | Out-Null
+            if ($LASTEXITCODE -ne 0) { Write-Host "Could not mark the rolling release as the latest published download." }
+          }
+          gh release upload rolling dist/CarScout.exe --repo $env:GITHUB_REPOSITORY --clobber
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          gh release upload rolling dist/update.json --repo $env:GITHUB_REPOSITORY --clobber
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
