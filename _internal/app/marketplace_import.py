@@ -86,6 +86,7 @@ def build_candidate(url,title,description,price,mileage,city,state):
 
 CSV_FIELDS=("url","title","description","price","mileage","city","state")
 MAX_IMPORT_BYTES=8*1024*1024
+MAX_BATCH_ROWS=500
 
 
 def read_batch(path):
@@ -99,7 +100,9 @@ def read_batch(path):
         reader=csv.DictReader(stream)
         if not reader.fieldnames or not set(CSV_FIELDS).issubset(reader.fieldnames):
             raise ValueError("CSV columns required: "+", ".join(CSV_FIELDS))
-        for row in reader:
+        for index,row in enumerate(reader):
+            if index>=MAX_BATCH_ROWS:
+                raise ValueError("CSV exceeds 500 listings; split into smaller files.")
             try:
                 if None in row or any(row.get(k) is None for k in CSV_FIELDS):
                     raise ValueError("Malformed CSV row.")
@@ -161,7 +164,7 @@ def mount(parent, app, palette):
         e=ttk.Entry(panel)
         e.grid(row=r,column=c+1,columnspan=3 if key in ("url","title") else 1,sticky="ew",pady=2)
         fields[key]=e
-    ttk.Label(panel,text="Paste listing details from Facebook. No automatic scanning.").grid(row=0,column=0,columnspan=3,sticky="w")
+    ttk.Label(panel,text="Copy a listing from Facebook, then click Paste listing. Review before importing.").grid(row=0,column=0,columnspan=3,sticky="w")
     ttk.Button(panel,text="Open Marketplace",command=lambda:webbrowser.open(panel._marketplace_browse_url)).grid(row=0,column=3,sticky="e")
     ttk.Label(panel,text="Full description").grid(row=5,column=0,sticky="nw",pady=4)
     description=tk.Text(panel,height=5,wrap="word",background=palette["SURFACE"],foreground=palette["TEXT"],insertbackground=palette["TEXT"])
@@ -204,6 +207,25 @@ def mount(parent, app, palette):
             result.set("Imported %d · Review %d · Rejected %d · Invalid rows %d"%(counts["accept"],counts["review"],counts["reject"],len(invalid)))
         except (OSError,ValueError,OverflowError,csv.Error) as exc:
             result.set(str(exc))
+    def paste_listing():
+        from .marketplace_paste import extract
+        try:
+            parsed=extract(panel.clipboard_get())
+            # Keep the existing URL only when pasted text provides no URL and
+            # the form is otherwise empty. Never mix two previous snapshots.
+            if "url" not in parsed and not any(fields[k].get().strip() for k in fields if k!="url") and not description.get("1.0","end-1c").strip():
+                current=route(fields["url"].get())
+                if current and current[0]=="item": parsed["url"]=current[1]
+            for key,entry in fields.items():
+                entry.delete(0,"end")
+                entry.insert(0,parsed.get(key,""))
+            description.delete("1.0","end")
+            description.insert("1.0",parsed.get("description",""))
+            result.set("Fields extracted. Check them against Facebook, fill missing fields and click Validate & import.")
+        except (ValueError,OverflowError,tk.TclError) as exc:
+            result.set("Cannot paste listing: "+str(exc))
+    panel._marketplace_paste=paste_listing
+    ttk.Button(panel,text="Paste listing",command=paste_listing).grid(row=6,column=0,sticky="w",pady=4)
     panel._marketplace_submit=submit
     panel._marketplace_result=result
     panel._marketplace_review_tree=review_tree

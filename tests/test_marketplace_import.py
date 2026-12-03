@@ -122,6 +122,33 @@ def test_marketplace_windows_ui(tmp_path,monkeypatch):
         panel._marketplace_submit()
         assert not app.imported
         app.update_idletasks()
+        top.destroy()
+        import desktop_app
+        app.show_find()
+        def blocked(*a,**k): pytest.fail("Facebook must not start generic import")
+        monkeypatch.setattr(app,"_working",blocked)
+        monkeypatch.setattr(desktop_app.simpledialog,"askstring",lambda *a,**k:"https://www.facebook.com/marketplace/category/cars")
+        app.import_url()
+        panel=app._marketplace_panel
+        assert panel.winfo_exists()
+        assert panel._marketplace_browse_url=="https://www.facebook.com/marketplace/category/cars/"
+        assert "browsing page" in panel._marketplace_result.get()
+        monkeypatch.setattr(desktop_app.simpledialog,"askstring",lambda *a,**k:"https://m.facebook.com/marketplace/item/123/?ref=abc")
+        app.import_url()
+        assert panel._marketplace_fields["url"].get()=="https://www.facebook.com/marketplace/item/123/"
+        panel._marketplace_fields["title"].insert(0,"2020 Toyota Camry")
+        app.import_url()
+        assert panel._marketplace_fields["title"].get()=="2020 Toyota Camry"
+        monkeypatch.setattr(desktop_app.simpledialog,"askstring",lambda *a,**k:"https://www.facebook.com/marketplace/item/456/")
+        app.import_url()
+        assert panel._marketplace_fields["title"].get()==""
+        assert panel._marketplace_fields["url"].get().endswith("/456/")
+        monkeypatch.setattr(panel,"clipboard_get",lambda: "https://www.facebook.com/marketplace/item/456/\n2020 Toyota Camry\n$18,000\nDriven 50,000 miles\nListed in Las Vegas, NV\nSeller's description\nActual price $18k")
+        panel._marketplace_paste()
+        assert panel._marketplace_fields["title"].get()=="2020 Toyota Camry"
+        assert panel._marketplace_fields["price"].get()=="18000"
+        panel._marketplace_submit()
+        assert app.imported[0].price==18000
     finally: app._on_close()
 
 
@@ -154,31 +181,34 @@ def test_nonfacebook_route_unchanged(monkeypatch):
     monkeypatch.setattr(web_import,"parse_listing_html",lambda u,h:(u,h))
     assert web_import.import_listing(url)==(url,"example")
 
-def test_marketplace_url_button_routing(tmp_path,monkeypatch):
-    if sys.platform!="win32": pytest.skip("Windows GUI test")
-    from app import store
-    monkeypatch.setattr(store,"DB",tmp_path/"carscout.db")
-    from desktop_app import CarScoutApp
-    import desktop_app
-    app=CarScoutApp()
-    try:
-        app.show_find()
-        def blocked(*a,**k): pytest.fail("Facebook must not start generic import")
-        monkeypatch.setattr(app,"_working",blocked)
-        monkeypatch.setattr(desktop_app.simpledialog,"askstring",lambda *a,**k:"https://www.facebook.com/marketplace/category/cars")
-        app.import_url()
-        panel=app._marketplace_panel
-        assert panel.winfo_exists()
-        assert panel._marketplace_browse_url=="https://www.facebook.com/marketplace/category/cars/"
-        assert "browsing page" in panel._marketplace_result.get()
-        monkeypatch.setattr(desktop_app.simpledialog,"askstring",lambda *a,**k:"https://m.facebook.com/marketplace/item/123/?ref=abc")
-        app.import_url()
-        assert panel._marketplace_fields["url"].get()=="https://www.facebook.com/marketplace/item/123/"
-        panel._marketplace_fields["title"].insert(0,"2020 Toyota Camry")
-        app.import_url()
-        assert panel._marketplace_fields["title"].get()=="2020 Toyota Camry"
-        monkeypatch.setattr(desktop_app.simpledialog,"askstring",lambda *a,**k:"https://www.facebook.com/marketplace/item/456/")
-        app.import_url()
-        assert panel._marketplace_fields["title"].get()==""
-        assert panel._marketplace_fields["url"].get().endswith("/456/")
-    finally: app._on_close()
+
+def test_paste_listing_text():
+    from app.marketplace_paste import extract
+    text="https://www.facebook.com/marketplace/item/123/?ref=x\n2020 BMW M340i\n$500\nDriven 50,000 miles\nListed in Las Vegas, NV\nSeller's description\nActual price $28k. Clean title."
+    x=extract(text)
+    assert x=={"url":"https://www.facebook.com/marketplace/item/123/","title":"2020 BMW M340i","price":"500","miles":"50000","city":"Las Vegas","state":"NV","description":"Actual price $28k. Clean title."}
+    from app.marketplace_import import inspect_candidate
+    item=inspect_candidate(x["url"],x["title"],x["description"],int(x["price"]),int(x["miles"]),x["city"],x["state"])
+    assert item.vehicle and item.vehicle.price==28000 and item.vehicle.title_status=="unknown"
+
+def test_paste_conflicts_and_missing():
+    from app.marketplace_paste import extract
+    with pytest.raises(ValueError,match="Multiple listing"):
+        extract("https://facebook.com/marketplace/item/123/\nhttps://facebook.com/marketplace/item/456/")
+    with pytest.raises(ValueError,match="Multiple vehicle"):
+        extract("2020 Toyota Camry\n2021 Honda Accord")
+    x=extract("2020 Toyota Camry\n$500\n$18000\nMileage: 50000\nMileage: 60000\nDescription:\nActual price $18k")
+    assert "price" not in x and "miles" not in x and "city" not in x
+    assert extract("2020 Toyota Camry\n$18,000")["price"]=="18000"
+    assert "description" not in extract("2020 Toyota Camry\n$18,000")
+
+def test_free_and_paid_conflict():
+    assert analyze("2020 Toyota Camry","Free car, no payment required",18000,50000)[0]=="review"
+
+def test_batch_limit(tmp_path,monkeypatch):
+    from app import marketplace_import as mi
+    monkeypatch.setattr(mi,"MAX_BATCH_ROWS",1)
+    p=tmp_path/"too-many.csv"
+    p.write_text("url,title,description,price,mileage,city,state\n"*3,encoding="utf8")
+    with pytest.raises(ValueError,match="500 listings"):
+        mi.read_batch(p)

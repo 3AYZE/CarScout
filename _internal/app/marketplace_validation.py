@@ -85,6 +85,8 @@ def analyze(title,desc,price,miles=None,status='available'):
     if actual is None and unclear: return review('No clear full purchase price')
     free_claim=hit(r'\b(?:genuinely free|no payment required|giving (?:the car|it) away(?: for free)?|free car|(?:car|vehicle|it) is free|free to (?:a )?good home|free,? must (?:tow|pick up)|free of charge)\b') or bool(re.fullmatch(r'free[.! ]*',d.strip())) or hit(r'\bfree\s+(?:19\d{2}|20[0-3]\d)\b',t)
     free_conditions=hit(r'\b(?:trade|deposit|fees?|with purchase|free delivery|free shipping|free inspection|not free|free (?:if|when|after)|just pay|only pay|pay (?:for )?(?:shipping|transport) upfront)\b')
+    if free_claim and not free_conditions and ((price is not None and price>0) or (actual is not None and actual>0)):
+        return review('Conflicting free and paid prices')
     if actual is not None and actual in (1,123,1234,999999):
         return review('Explicit price resembles a placeholder')
     if actual is not None and actual>0: p=actual
