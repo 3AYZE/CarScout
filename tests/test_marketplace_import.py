@@ -123,3 +123,62 @@ def test_marketplace_windows_ui(tmp_path,monkeypatch):
         assert not app.imported
         app.update_idletasks()
     finally: app._on_close()
+
+
+@pytest.mark.parametrize("url,kind",[
+    ("https://www.facebook.com/marketplace/category/cars","browse"),
+    ("https://www.facebook.com/marketplace/lasvegas/vehicles/?query=BMW","browse"),
+    ("https://m.facebook.com/marketplace/item/123/?ref=abc","item"),
+    ("https://facebook.com/marketplace/item/not-an-id","unsupported"),
+    ("https://www.facebook.com/login/","unsupported"),
+    ("http://www.facebook.com/marketplace/item/123/","unsupported"),
+    ("https://www.facebook.com:443/marketplace/item/123/","unsupported"),
+])
+def test_marketplace_route_no_network(url,kind,monkeypatch):
+    from app.marketplace_links import route
+    from app.providers import web_import
+    assert route(url)[0]==kind
+    def blocked(*a,**k): pytest.fail("Facebook must never reach generic network importer")
+    monkeypatch.setattr(web_import,"HybridFetcher",blocked)
+    with pytest.raises(ValueError,match="built-in Marketplace"):
+        web_import.import_listing(url)
+
+def test_nonfacebook_route_unchanged(monkeypatch):
+    from app.marketplace_links import route
+    from app.providers import web_import
+    from types import SimpleNamespace
+    url="https://www.cars.com/vehicledetail/example/"
+    assert route(url) is None
+    assert route("https://facebook.com.evil.invalid/marketplace/item/123/") is None
+    monkeypatch.setattr(web_import,"HybridFetcher",lambda *a,**k:SimpleNamespace(fetch=lambda *a,**k:SimpleNamespace(html="example")))
+    monkeypatch.setattr(web_import,"parse_listing_html",lambda u,h:(u,h))
+    assert web_import.import_listing(url)==(url,"example")
+
+def test_marketplace_url_button_routing(tmp_path,monkeypatch):
+    if sys.platform!="win32": pytest.skip("Windows GUI test")
+    from app import store
+    monkeypatch.setattr(store,"DB",tmp_path/"carscout.db")
+    from desktop_app import CarScoutApp
+    import desktop_app
+    app=CarScoutApp()
+    try:
+        app.show_find()
+        def blocked(*a,**k): pytest.fail("Facebook must not start generic import")
+        monkeypatch.setattr(app,"_working",blocked)
+        monkeypatch.setattr(desktop_app.simpledialog,"askstring",lambda *a,**k:"https://www.facebook.com/marketplace/category/cars")
+        app.import_url()
+        panel=app._marketplace_panel
+        assert panel.winfo_exists()
+        assert panel._marketplace_browse_url=="https://www.facebook.com/marketplace/category/cars/"
+        assert "browsing page" in panel._marketplace_result.get()
+        monkeypatch.setattr(desktop_app.simpledialog,"askstring",lambda *a,**k:"https://m.facebook.com/marketplace/item/123/?ref=abc")
+        app.import_url()
+        assert panel._marketplace_fields["url"].get()=="https://www.facebook.com/marketplace/item/123/"
+        panel._marketplace_fields["title"].insert(0,"2020 Toyota Camry")
+        app.import_url()
+        assert panel._marketplace_fields["title"].get()=="2020 Toyota Camry"
+        monkeypatch.setattr(desktop_app.simpledialog,"askstring",lambda *a,**k:"https://www.facebook.com/marketplace/item/456/")
+        app.import_url()
+        assert panel._marketplace_fields["title"].get()==""
+        assert panel._marketplace_fields["url"].get().endswith("/456/")
+    finally: app._on_close()

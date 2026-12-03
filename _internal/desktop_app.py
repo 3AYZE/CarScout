@@ -1524,14 +1524,8 @@ class CarScoutApp(tk.Tk):
         self.search_button = ttk.Button(topbar, text="Search", style="Primary.TButton", command=self.run_search)
         self.search_button.grid(row=0, column=1, padx=(8, 0))
         ttk.Button(topbar, text="Import Listing URL", command=self.import_url).grid(row=0, column=2, padx=(8, 0))
-        def open_marketplace():
-            from app.marketplace_import import mount
-            existing = getattr(self, "_marketplace_panel", None)
-            if existing is not None and existing.winfo_exists():
-                existing.destroy()
-                return
-            self._marketplace_panel = mount(topbar, self, {"SURFACE": SURFACE, "TEXT": TEXT})
-        ttk.Button(topbar, text="Marketplace", command=open_marketplace).grid(row=0, column=3, padx=(8, 0))
+        self._marketplace_host=topbar
+        ttk.Button(topbar, text="Marketplace", command=lambda:self.open_marketplace()).grid(row=0, column=3, padx=(8, 0))
 
         # Left: compact, independently scrollable filters.
         sidebar = ScrollFrame(outer, surface=True, border=True)
@@ -2196,9 +2190,31 @@ class CarScoutApp(tk.Tk):
         for name, url in urls:
             ttk.Button(outer, text=f"{name} ↗", command=lambda u=url: webbrowser.open(u)).pack(fill="x", pady=(0, 7))
 
+    def open_marketplace(self, routed=None):
+        from app.marketplace_import import mount, configure_route
+        if self.active_page!="find":
+            self.show_find()
+        existing=getattr(self,"_marketplace_panel",None)
+        if existing is not None and existing.winfo_exists():
+            if routed is None:
+                existing.destroy()
+                return
+            panel=existing
+        else:
+            panel=mount(self._marketplace_host,self,{"SURFACE":SURFACE,"TEXT":TEXT})
+            self._marketplace_panel=panel
+        if routed is not None:
+            configure_route(panel,*routed)
+
     def import_url(self):
-        url = simpledialog.askstring("Import listing", "Paste a public vehicle listing URL:", parent=self)
-        if not url:
+        from app.marketplace_links import route
+        url = simpledialog.askstring("Import listing", "Paste a vehicle listing URL (including Facebook Marketplace):", parent=self)
+        if not url or not url.strip():
+            return
+        url=url.strip()
+        routed=route(url)
+        if routed is not None:
+            self.open_marketplace(routed)
             return
         popup = self._working("Importing listing", "Reading structured vehicle data…")
         def worker():

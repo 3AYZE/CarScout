@@ -6,7 +6,7 @@ from pathlib import Path
 from datetime import date
 import tkinter as tk
 from tkinter import ttk, filedialog
-from urllib.parse import urlsplit
+from .marketplace_links import route, BROWSE_URL
 import webbrowser
 
 from .marketplace_validation import analyze, number
@@ -15,11 +15,11 @@ from .vehicle_identity import split_vehicle_title, known_models
 
 
 def listing_url(raw):
-    u=urlsplit(raw.strip())
-    m=re.fullmatch(r"/marketplace/item/([0-9]+)/?",u.path)
-    if u.scheme!="https" or u.netloc.lower() not in {"facebook.com","www.facebook.com","m.facebook.com"} or not m:
-        raise ValueError("Use the full Facebook Marketplace item URL.")
-    return "https://www.facebook.com/marketplace/item/"+m.group(1)+"/",m.group(1)
+    match=route(raw)
+    if match is None or match[0]!="item":
+        raise ValueError("Use an individual Facebook Marketplace item URL, not a category or search page.")
+    url=match[1]
+    return url,url.rstrip("/").rsplit("/",1)[-1]
 
 
 def parse_input(raw):
@@ -130,6 +130,24 @@ def apply_outcomes(app,outcomes):
     app.rerank_results()
 
 
+def configure_route(panel,kind,url):
+    fields=panel._marketplace_fields
+    result=panel._marketplace_result
+    if kind=="item":
+        current=route(fields["url"].get())
+        if current!=("item",url):
+            for entry in fields.values(): entry.delete(0,"end")
+            panel._marketplace_description.delete("1.0","end")
+            fields["url"].insert(0,url)
+        panel._marketplace_browse_url=BROWSE_URL
+        result.set("Item URL ready. Copy the title, price, mileage, location and description from Facebook, then validate.")
+        fields["title"].focus_set()
+    else:
+        panel._marketplace_browse_url=url
+        result.set("This is a browsing page, not one vehicle. Click Open Marketplace, choose a vehicle, then copy its item URL and details here. Automatic Facebook access is not supported.")
+        fields["url"].focus_set()
+
+
 def mount(parent, app, palette):
     panel=ttk.Frame(parent,style="Card.TFrame",padding=10)
     panel.grid(row=1,column=0,columnspan=4,sticky="ew",pady=(8,0))
@@ -137,13 +155,14 @@ def mount(parent, app, palette):
     panel.columnconfigure(3,weight=1)
     fields={}
     panel._marketplace_fields=fields
+    panel._marketplace_browse_url=BROWSE_URL
     for label,key,r,c in [("Listing URL","url",1,0),("Vehicle title","title",2,0),("Advertised price","price",3,0),("Vehicle miles","miles",3,2),("City","city",4,0),("State","state",4,2)]:
         ttk.Label(panel,text=label).grid(row=r,column=c,sticky="w",padx=(0,6),pady=2)
         e=ttk.Entry(panel)
         e.grid(row=r,column=c+1,columnspan=3 if key in ("url","title") else 1,sticky="ew",pady=2)
         fields[key]=e
     ttk.Label(panel,text="Paste listing details from Facebook. No automatic scanning.").grid(row=0,column=0,columnspan=3,sticky="w")
-    ttk.Button(panel,text="Open Marketplace",command=lambda:webbrowser.open("https://www.facebook.com/marketplace/category/vehicles/")).grid(row=0,column=3,sticky="e")
+    ttk.Button(panel,text="Open Marketplace",command=lambda:webbrowser.open(panel._marketplace_browse_url)).grid(row=0,column=3,sticky="e")
     ttk.Label(panel,text="Full description").grid(row=5,column=0,sticky="nw",pady=4)
     description=tk.Text(panel,height=5,wrap="word",background=palette["SURFACE"],foreground=palette["TEXT"],insertbackground=palette["TEXT"])
     description.grid(row=5,column=1,columnspan=3,sticky="ew",pady=4)
