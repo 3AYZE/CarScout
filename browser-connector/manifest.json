@@ -1,0 +1,11 @@
+{
+  "manifest_version": 3,
+  "name": "CarScout Marketplace Link Assist",
+  "version": "0.43.0",
+  "description": "Send individual Facebook Marketplace listing links to your local CarScout app, with your permission.",
+  "permissions": ["storage"],
+  "host_permissions": ["http://127.0.0.1/*"],
+  "optional_host_permissions": ["https://facebook.com/*", "https://www.facebook.com/*", "https://m.facebook.com/*"],
+  "background": {"service_worker": "worker.js", "type": "module"},
+  "action": {"default_popup": "popup.html"}
+}

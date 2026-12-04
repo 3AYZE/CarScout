@@ -989,5 +989,25 @@ def test_first_run_find_flow_windows(catalog, monkeypatch):
         assert app._marketplace_panel.winfo_toplevel() is not app
         assert not app._marketplace_panel._marketplace_review_tree.winfo_manager()
         app._marketplace_panel.winfo_toplevel().destroy()
+
+        # A detected link offers review without opening or importing anything.
+        from app import browser_bridge
+        class FakeBridge:
+            def __init__(self, key, callback):
+                self.callback = callback
+            def close(self): pass
+        monkeypatch.setattr(browser_bridge, "BrowserBridge", FakeBridge)
+        assert app._start_browser_bridge("a"*32)
+        url = "https://www.facebook.com/marketplace/item/456/"
+        app._browser_bridge.callback(url)
+        app.after_cancel(app._poll_after_id)
+        app._poll_ui_events()
+        assert app.nav_browser_listing.winfo_manager() == "pack"
+        assert not app._marketplace_panel.winfo_exists()
+        before = list(app.imported)
+        app.nav_browser_listing.invoke()
+        assert app._marketplace_panel._marketplace_fields["url"].get() == url
+        assert app.imported == before
+        assert not app.nav_browser_listing.winfo_manager()
     finally:
         app._on_close()

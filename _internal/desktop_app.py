@@ -802,6 +802,12 @@ class CarScoutApp(tk.Tk):
         self._closing = False
         self.search_cancel = threading.Event()
         self._ui_events = queue.Queue()
+        self._browser_bridge = None
+        self._browser_events = queue.Queue(maxsize=1)
+        self._browser_generation = 0
+        self._browser_listing_url = None
+        self._browser_pairing_key = store.get_setting("marketplace_browser_pairing", "")
+        self._browser_status = tk.StringVar(value="Off. Browse manually or pair the browser connector.")
         self._catalog_sync_running = False
         self._catalog_auto_attempted = False
         self._catalog_cancel = threading.Event()
@@ -829,11 +835,22 @@ class CarScoutApp(tk.Tk):
         # thread, avoiding stalls/crashes from calling ``after`` across threads.
         self._poll_after_id = self.after(40, self._poll_ui_events)
         self.after(60, self._refresh_catalog_counts)
+        if self._browser_pairing_key:
+            self._start_browser_bridge(self._browser_pairing_key)
 
     def _poll_ui_events(self):
         # Bound work per tick so search batches never starve scroll/paint/close events.
         processed = 0
         try:
+            try:
+                generation, url = self._browser_events.get_nowait()
+            except queue.Empty:
+                pass
+            else:
+                if self._browser_bridge and generation == self._browser_generation:
+                    self._browser_listing_url = url
+                    if not self.nav_browser_listing.winfo_manager():
+                        self.nav_browser_listing.pack(side="right", padx=(0, 9))
             while processed < 24:
                 event = self._ui_events.get_nowait()
                 processed += 1
@@ -922,6 +939,9 @@ class CarScoutApp(tk.Tk):
         except Exception:
             pass
         self._closing = True
+        if self._browser_bridge:
+            self._browser_bridge.close()
+            self._browser_bridge = None
         self._update_cancel.set()
         self._catalog_cancel.set()
         self.search_cancel.set()
@@ -1372,6 +1392,8 @@ class CarScoutApp(tk.Tk):
         self.nav_saved.pack(side="left", padx=(4, 0))
         self.nav_settings = ttk.Button(self.top, text="Settings", style="Nav.TButton", command=self.show_settings)
         self.nav_settings.pack(side="right")
+        self.nav_browser_listing = ttk.Button(self.top, text="Review Facebook listing",
+                                               command=self._review_browser_listing)
         self.body = ttk.Frame(self, style="Bg.TFrame")
         self.body.pack(fill="both", expand=True)
 
@@ -1567,6 +1589,8 @@ class CarScoutApp(tk.Tk):
         import_menu = tk.Menu(import_button, tearoff=False)
         import_menu.add_command(label="Facebook Marketplace (paste or CSV)", command=self.open_marketplace)
         import_menu.add_command(label="Paste a vehicle listing link", command=self.import_url)
+        import_menu.add_separator()
+        import_menu.add_command(label="Set up Marketplace auto-detect", command=self._browser_setup)
         import_button.configure(menu=import_menu)
 
         self.search_feedback = tk.StringVar()
@@ -2271,6 +2295,99 @@ class CarScoutApp(tk.Tk):
         for name, url in urls:
             ttk.Button(outer, text=f"{name} ↗", command=lambda u=url: webbrowser.open(u)).pack(fill="x", pady=(0, 7))
 
+    def _start_browser_bridge(self, key):
+        from app.browser_bridge import BrowserBridge
+        if self._browser_bridge:
+            return True
+        self._browser_generation += 1
+        generation = self._browser_generation
+
+        def deliver(url):
+            event = (generation, url)
+            try:
+                self._browser_events.put_nowait(event)
+            except queue.Full:
+                try:
+                    self._browser_events.get_nowait()
+                except queue.Empty:
+                    pass
+                self._browser_events.put_nowait(event)
+
+        try:
+            self._browser_bridge = BrowserBridge(key, deliver)
+        except (OSError, ValueError, TypeError):
+            self._browser_status.set("Couldn’t start auto-detect. Close any extra CarScout windows and retry.")
+            return False
+        self._browser_status.set("Ready on this computer. Connect the browser extension once.")
+        return True
+
+    def _review_browser_listing(self):
+        url = self._browser_listing_url
+        if not url:
+            return
+        existing = getattr(self, "_marketplace_panel", None)
+        if existing is not None and existing.winfo_exists():
+            fields = existing._marketplace_fields
+            has_draft = any(field.get().strip() for k, field in fields.items() if k != "url")
+            has_draft = has_draft or bool(existing._marketplace_description.get("1.0", "end-1c").strip())
+            if has_draft and fields["url"].get() != url and not messagebox.askyesno(
+                    "Review another listing?", "Replace the current import form with the newly detected link?",
+                    parent=existing.winfo_toplevel()):
+                return
+        self.open_marketplace(("item", url))
+        self._browser_listing_url = None
+        self.nav_browser_listing.pack_forget()
+
+    def _browser_setup(self):
+        import secrets
+        window = tk.Toplevel(self)
+        window.title("Marketplace auto-detect")
+        window.geometry("550x280")
+        window.transient(self)
+        window.configure(bg=BG)
+        card = ttk.Frame(window, style="Card.TFrame", padding=16)
+        card.pack(fill="both", expand=True, padx=12, pady=12)
+        ttk.Label(card, text="Marketplace auto-detect", style="Section.TLabel").pack(anchor="w")
+        ttk.Label(card, text="Load the CarScout Browser Connector in Chrome or Edge. Enable it here, then paste the pairing code into the extension.",
+                  style="Sub.TLabel", wraplength=480, justify="left").pack(anchor="w", pady=(6, 4))
+        ttk.Label(card, text="Only an individual listing link is sent to this app. No page text, login or browsing history is read. Nothing is added until you confirm.",
+                  style="Sub.TLabel", wraplength=480, justify="left").pack(anchor="w", pady=(0, 8))
+        ttk.Label(card, textvariable=self._browser_status, style="Sub.TLabel",
+                  wraplength=480, justify="left").pack(anchor="w", pady=(0, 8))
+        buttons = ttk.Frame(card, style="Card.TFrame")
+        buttons.pack(fill="x")
+
+        def enable_or_copy():
+            key = self._browser_pairing_key or secrets.token_urlsafe(24)
+            if not self._start_browser_bridge(key):
+                return
+            self._browser_pairing_key = key
+            store.set_setting("marketplace_browser_pairing", key)
+            self.clipboard_clear()
+            self.clipboard_append(key)
+            self._browser_status.set("Pairing code copied. Paste it into the extension and select Connect.")
+            off.configure(state="normal")
+
+        def turn_off():
+            self._browser_generation += 1
+            if self._browser_bridge:
+                self._browser_bridge.close()
+                self._browser_bridge = None
+            self._browser_pairing_key = ""
+            store.set_setting("marketplace_browser_pairing", "")
+            self._browser_listing_url = None
+            self.nav_browser_listing.pack_forget()
+            self._browser_status.set("Off. Re-enable it to get a new pairing code.")
+            off.configure(state="disabled")
+
+        ttk.Button(buttons, text="Enable and copy pairing code", style="Primary.TButton",
+                   command=enable_or_copy).pack(side="left")
+        off = ttk.Button(buttons, text="Turn off", command=turn_off,
+                         state="normal" if self._browser_pairing_key else "disabled")
+        off.pack(side="left", padx=8)
+        ttk.Button(buttons, text="Close", command=window.destroy).pack(side="right")
+        window.bind("<Escape>", lambda _event: window.destroy())
+
     def open_marketplace(self, routed=None):
         from app.marketplace_import import mount, configure_route
         if self.active_page!="find":
@@ -2900,6 +3017,11 @@ class CarScoutApp(tk.Tk):
         theme_box=block_combo_wheel(ttk.Combobox(appearance,textvariable=theme_var,values=("Light","Dark"),state="readonly",width=12))
         theme_box.pack(anchor="w",pady=(6,0))
         theme_box.bind("<<ComboboxSelected>>",lambda _e:self._change_theme(theme_var.get().lower()))
+
+        bridge_card = ttk.Frame(outer, style="Card.TFrame", padding=18); bridge_card.pack(fill="x", pady=(0, 12))
+        ttk.Label(bridge_card, text="Marketplace auto-detect", background=SURFACE, foreground=TEXT,
+                  font=("Segoe UI", 12, "bold")).pack(anchor="w")
+        ttk.Button(bridge_card, text="Browser connector settings", command=self._browser_setup).pack(anchor="w", pady=(6, 0))
 
         catalog_card = ttk.Frame(outer, style="Card.TFrame", padding=18); catalog_card.pack(fill="x", pady=(0, 12))
         ttk.Label(catalog_card, text="Vehicle pricing catalog", background=SURFACE, foreground=TEXT, font=("Segoe UI", 12, "bold")).pack(anchor="w")

@@ -1,0 +1,11 @@
+# CarScout Marketplace Link Assist (Chrome and Edge)
+
+1. Extract this connector ZIP into a folder you can keep.
+2. In Chrome, open `chrome://extensions`; in Edge, open `edge://extensions`. Turn on **Developer mode**, select **Load unpacked**, and choose the folder containing `manifest.json`.
+3. In CarScout, use **Import a listing → Set up Marketplace auto-detect → Enable and copy pairing code**.
+4. Open the extension from the browser's Extensions menu, paste the code and select **Connect**. Approve Facebook tab access if you want links detected.
+5. With CarScout running, open one Marketplace listing in an active browser tab. Click **Review Facebook listing** in CarScout to use the detected URL. Copy the listing text and review it as usual. Browsing pages, non-Facebook tabs and private windows are ignored. Other products with the same individual listing URL format can produce a suggestion, but still have to pass vehicle validation.
+
+The connector does not read page content, cookies, Facebook accounts, or browsing history. It sends only a canonical Marketplace item URL to CarScout on the same computer. It never auto-imports. The pairing code stays on this computer. Use **Disconnect** in the extension or **Turn off** in CarScout to stop it. Turning off CarScout's receiver rotates the code on the next setup.
+
+More help: [Chrome: Load an unpacked extension](https://developer.chrome.com/docs/extensions/get-started/tutorial/hello-world) · [Edge: Load an unpacked extension](https://learn.microsoft.com/en-us/microsoft-edge/extensions-chromium/getting-started/part1-simple-extension)

@@ -1,4 +1,4 @@
 # Replaced by the Windows packaging workflow before freezing.
-VERSION = "0.42"
+VERSION = "0.43"
 BUILD = 0
 COMMIT = ""
