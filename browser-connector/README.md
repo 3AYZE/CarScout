@@ -11,3 +11,5 @@ The connector does not read page content, cookies, Facebook accounts, or browsin
 More help: [Chrome: Load an unpacked extension](https://developer.chrome.com/docs/extensions/get-started/tutorial/hello-world) · [Edge: Load an unpacked extension](https://learn.microsoft.com/en-us/microsoft-edge/extensions-chromium/getting-started/part1-simple-extension)
 
 The extension popup shows whether CarScout is reachable and offers **Send current listing** if you want to retry manually. In CarScout, **Dismiss** removes a detected link without touching your draft.
+
+If CarScout is unavailable, the connector retries at 30-second intervals up to three times, only checking the currently active individual listing. It never stores a failed listing URL. Disconnecting cancels scheduled retries; you can also retry manually from the popup.

@@ -4,7 +4,7 @@ import pytest
 
 from app.evidence import new_price_fresh
 from app.models import SearchFilters, VehicleListing
-from app.scoring import CURRENT_YEAR, poor_deal_reason, required_used_savings, score
+from app.scoring import CURRENT_YEAR, poor_deal_reason, required_used_savings, score, deal_value_label
 
 
 def listing(**changes):
@@ -67,3 +67,21 @@ def test_default_find_results_only_show_the_sufficient_discount():
     meaningful = listing(id="real-savings", price=19000)
     results = CarScoutApp._score_and_sort(app, [shallow, meaningful], SearchFilters())
     assert [v.id for v, _ in results] == ["real-savings"]
+
+def test_estimated_label_respects_recent_used_dollar_floor():
+    # Isolate label math from exclusion so the threshold is tested independently.
+    car = listing(price=17000, original_msrp=19900, latest_new_price=None,
+                  latest_model_match="unknown", local_market_value=None)
+    b = SimpleNamespace(excluded=False, recommendation="VALUE CHECK", repair_high=0)
+    assert deal_value_label(car, b) == "Est. Poor"
+    assert deal_value_label(car.model_copy(update={"price":16900}), b) == "Est. Fair"
+    assert deal_value_label(car.model_copy(update={"price":16900}),
+                            SimpleNamespace(excluded=False, recommendation="VALUE CHECK", repair_high=1)) == "Est. Poor"
+
+
+def test_close_reference_label_does_not_ignore_dollar_floor():
+    car = listing(price=15200, latest_new_price=19900, local_market_value=None)
+    b = SimpleNamespace(excluded=False, recommendation="VALUE CHECK", repair_high=0)
+    assert deal_value_label(car, b) == "Good"
+    car = car.model_copy(update={"latest_new_price":15000, "price":11300})
+    assert deal_value_label(car, b) == "Fair"

@@ -22,7 +22,7 @@ test("only canonical individual Marketplace URLs survive; tracking is removed", 
 test("manifest has no page access scripts, tab history or cookie permission", async () => {
   const manifest = JSON.parse(await load("manifest.json"));
   assert.equal(manifest.content_scripts, undefined);
-  assert.deepEqual(manifest.permissions, ["storage"]);
+  assert.deepEqual(manifest.permissions, ["storage", "alarms"]);
   assert.deepEqual(manifest.host_permissions, ["http://127.0.0.1/*"]);
   assert.equal(manifest.optional_host_permissions.length, 3);
 });
@@ -36,7 +36,8 @@ test("only active non-private listing tabs are forwarded, deduplicated and opt-i
     storage: {local:{get: async () => ({pairingKey})}},
     tabs: {onUpdated: events("updated"), onActivated:events("activated")},
     windows: {onFocusChanged:events("focus")},
-    runtime: {onMessage:events("message")}
+    runtime: {onMessage:events("message")},
+    alarms: {onAlarm:events("alarm"), clear:async()=>true, create:async()=>{}}
   };
   globalThis.fetch = async (url, opts) => {
     sent.push({url, opts});
@@ -99,4 +100,55 @@ test("popup reports an offline pair and offers explicit send when online", async
   await nodes.sendCurrent.listeners.click();
   assert.deepEqual(JSON.parse(sent.at(-1).opts.body), {url:"https://www.facebook.com/marketplace/item/24/"});
   assert.match(nodes.status.textContent, /Link sent/);
+});
+
+test("offline handoff retries the current listing, stops after three attempts, and honors disconnect", async () => {
+  const handlers = {}, alarms = new Map(), sent = [];
+  const event = name => ({addListener: fn => {handlers[name] = fn;}});
+  let pairingKey = "c".repeat(32), online = false;
+  let tab = {active:true, url:"https://www.facebook.com/marketplace/item/101/"};
+  globalThis.chrome = {
+    storage:{local:{get:async()=>({pairingKey})}},
+    tabs:{onUpdated:event("updated"),onActivated:event("activated"),query:async()=>[tab]},
+    windows:{onFocusChanged:event("focus")},runtime:{onMessage:event("message")},
+    alarms:{onAlarm:event("alarm"),clear:async name=>alarms.delete(name),
+      create:async(name,options)=>alarms.set(name,options)}
+  };
+  globalThis.fetch = async (_url, opts) => {sent.push(JSON.parse(opts.body).url);return {status:online?204:503};};
+  const drain = () => new Promise(resolve=>setImmediate(resolve));
+  await import(dataUrl((await load("worker.js")).replace('"./links.js"', JSON.stringify(linkModule)) + "\n// retry test"));
+  async function fire() {
+    const name = [...alarms.keys()][0];
+    assert.ok(name);
+    assert.equal(alarms.get(name).delayInMinutes,.5);
+    alarms.delete(name);
+    handlers.alarm({name});
+    await drain();
+  }
+  handlers.updated(1,{url:tab.url},tab);
+  await drain();
+  assert.equal(sent.length,1);
+  tab = {active:true,url:"https://www.facebook.com/marketplace/item/102/"};
+  await fire();
+  assert.equal(sent.at(-1),tab.url);
+  await fire(); await fire();
+  assert.equal(sent.length,4);
+  assert.equal(alarms.size,0);
+  handlers.updated(1,{url:tab.url},tab);
+  await drain();
+  online=true;
+  await fire();
+  assert.equal(alarms.size,0);
+  tab={active:true,url:"https://www.facebook.com/marketplace/item/103/"};
+  online=false;
+  handlers.updated(1,{url:tab.url},tab);
+  await drain();
+  pairingKey=undefined;
+  const before=sent.length;
+  handlers.message("disconnected");
+  await drain();
+  assert.equal(alarms.size,0);
+  handlers.alarm({name:"carscout-marketplace-retry-1"});
+  await drain();
+  assert.equal(sent.length,before);
 });

@@ -1,25 +1,40 @@
 import {deliver, listingUrl} from "./links.js";
 
+// Retry only a currently active listing; never keep a failed listing URL in storage.
+const retryPrefix = "carscout-marketplace-retry-";
+const maxRetries = 3;
 let last = null;
-let inFlight = null;
+const inFlight = new Set();
 
-async function consider(tab) {
+async function clearRetries() {
+  await Promise.all(Array.from({length:maxRetries}, (_, i) => chrome.alarms.clear(retryPrefix + (i+1))));
+}
+
+async function consider(tab, attempt = 0) {
   if (!tab?.active || tab.incognito) return;
   const url = listingUrl(tab.url);
-  if (!url || inFlight === url || (last?.url === url && Date.now() - last.when < 3500)) return;
-  const {pairingKey} = await chrome.storage.local.get("pairingKey");
-  if (!pairingKey || inFlight === url) return;
-  inFlight = url;
+  if (!url || inFlight.has(url) || (last?.url === url && Date.now() - last.when < 3500)) return;
+  inFlight.add(url);
   try {
-    if (await deliver("/marketplace", pairingKey, {url})) last = {url, when: Date.now()};
+    const {pairingKey} = await chrome.storage.local.get("pairingKey");
+    if (!pairingKey) { await clearRetries(); return; }
+    if (await deliver("/marketplace", pairingKey, {url})) {
+      last = {url, when: Date.now()};
+      await clearRetries();
+    } else if (attempt < maxRetries) {
+      // Alarm state survives service-worker suspension. The retry number is
+      // encoded in its name, not a stored browsing record.
+      await clearRetries();
+      await chrome.alarms.create(retryPrefix + (attempt+1), {delayInMinutes: 0.5});
+    }
   } finally {
-    if (inFlight === url) inFlight = null;
+    inFlight.delete(url);
   }
 }
 
-async function considerActive() {
+async function considerActive(attempt = 0) {
   const [tab] = await chrome.tabs.query({active: true, lastFocusedWindow: true});
-  await consider(tab);
+  await consider(tab, attempt);
 }
 
 chrome.tabs.onUpdated.addListener((_id, change, tab) => {
@@ -33,4 +48,11 @@ chrome.windows.onFocusChanged.addListener(id => {
 });
 chrome.runtime.onMessage.addListener(msg => {
   if (msg === "paired") void considerActive().catch(() => {});
+  if (msg === "disconnected") { last = null; void clearRetries().catch(() => {}); }
+});
+chrome.alarms.onAlarm.addListener(({name}) => {
+  const attempt = Number(name.slice(retryPrefix.length));
+  if (name.startsWith(retryPrefix) && Number.isInteger(attempt) && attempt >= 1 && attempt <= maxRetries) {
+    void considerActive(attempt).catch(() => {});
+  }
 });

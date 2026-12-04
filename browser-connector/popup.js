@@ -20,7 +20,7 @@ async function render() {
   sendCurrent.hidden = !pairingKey;
   sendCurrent.disabled = true;
   if (!pairingKey) {
-    status.textContent = "Open CarScout → Import a listing → Set up Marketplace auto-detect.";
+    status.textContent = "Open CarScout → Facebook Marketplace → Set up browser auto-detect.";
     return;
   }
   status.textContent = "Checking connection to CarScout…";
@@ -91,6 +91,7 @@ disconnect.addEventListener("click", async () => {
   ++revision;
   sendCurrent.disabled = true;
   await chrome.storage.local.remove("pairingKey");
+  void chrome.runtime.sendMessage("disconnected").catch(() => {});
   await chrome.permissions.remove({origins: facebookPermissions});
   code.value = "";
   await render();

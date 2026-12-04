@@ -127,15 +127,15 @@ def deal_value_label(v,b):
         # Never rate an unidentified trim, base-only price or unsupported value.
         original=v.original_msrp
         if original and original>0 and v.original_msrp_confidence in {"verified","close"}:
-            margin=(original-effective)/original-required_used_discount(v)
+            margin=(original-effective-required_used_savings(v, original))/original
             return "Est. Good" if margin>=.10 else "Est. Fair" if margin>=0 else "Est. Poor"
         return "Unverified"
     if reference and conf=="verified":
-        margin=(reference-effective)/reference-required_used_discount(v)
+        margin=(reference-effective-required_used_savings(v, reference))/reference
         if margin>=.12 and (not market or effective<=market*.95): return "Excellent"
         if margin>=.04: return "Good"
     if market and effective<=market*.90: return "Good"
-    if reference and conf=="close" and (reference-effective)/reference>=required_used_discount(v)+.08:
+    if reference and conf=="close" and (reference-effective-required_used_savings(v, reference))/reference>=.08:
         return "Good"
     return "Fair"
 
