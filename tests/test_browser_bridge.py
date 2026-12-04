@@ -49,15 +49,15 @@ def test_actual_browser_bridge_only_delivers_a_canonical_url():
         delivered.set()
     bridge = BrowserBridge(KEY, capture, port=0)
     def send(path, payload, *, key=KEY, origin=ORIGIN, extra=None):
-        http = http.client.HTTPConnection("127.0.0.1", bridge.port, timeout=3)
+        connection = http.client.HTTPConnection("127.0.0.1", bridge.port, timeout=3)
         try:
             headers={"Content-Type":"application/json", "X-CarScout-Key":key, "Origin":origin, **(extra or {})}
-            http.request("POST", path, json.dumps(payload), headers)
-            response = http.getresponse()
+            connection.request("POST", path, json.dumps(payload), headers)
+            response = connection.getresponse()
             response.read()
             return response.status
         finally:
-            http.close()
+            connection.close()
     try:
         assert bridge._server.server_address[0] == "127.0.0.1"
         assert send("/pair", {}) == 204
