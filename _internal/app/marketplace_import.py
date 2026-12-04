@@ -9,7 +9,7 @@ from tkinter import ttk, filedialog
 from .marketplace_links import route, BROWSE_URL
 import webbrowser
 
-from .marketplace_validation import analyze, number
+from .marketplace_validation import US_STATES, analyze, number
 from .models import VehicleListing
 from .vehicle_identity import split_vehicle_title, known_models
 
@@ -66,8 +66,8 @@ def inspect_candidate(url,title,description,price,mileage,city,state):
         return ImportOutcome("review","Free vehicle candidate ($0). Confirm directly; excluded from paid-car rankings.",url,title,0,miles)
     if miles is None:
         return ImportOutcome("review","Mileage missing; verify actual chassis mileage before ranking.",url,title,actual,None)
-    if not city.strip() or not re.fullmatch(r"[A-Za-z]{2}",state.strip()):
-        return ImportOutcome("review","Enter the actual vehicle city and two-letter state from the listing.",url,title,actual,miles)
+    if not city.strip() or state.strip().upper() not in US_STATES:
+        return ImportOutcome("review","Enter the vehicle city and a valid U.S. state abbreviation.",url,title,actual,miles)
     from .evidence import disclosed_issues
     vehicle=VehicleListing(id="facebook:"+key,year=year,make=make,model=model,trim=trim,
         price=actual,mileage=miles,city=city.strip(),state=state.strip().upper(),
@@ -151,9 +151,9 @@ def configure_route(panel,kind,url):
         fields["url"].focus_set()
 
 
-def mount(parent, app, palette):
+def mount(parent, app, palette, *, on_close=None):
     panel=ttk.Frame(parent,style="Card.TFrame",padding=10)
-    panel.grid(row=1,column=0,columnspan=4,sticky="ew",pady=(8,0))
+    panel.grid(row=0,column=0,columnspan=4,sticky="ew",padx=12,pady=12)
     panel.columnconfigure(1,weight=1)
     panel.columnconfigure(3,weight=1)
     fields={}
@@ -164,19 +164,27 @@ def mount(parent, app, palette):
         e=ttk.Entry(panel)
         e.grid(row=r,column=c+1,columnspan=3 if key in ("url","title") else 1,sticky="ew",pady=2)
         fields[key]=e
-    ttk.Label(panel,text="Copy a listing from Facebook, then click Paste listing. Review before importing.").grid(row=0,column=0,columnspan=3,sticky="w")
-    ttk.Button(panel,text="Open Marketplace",command=lambda:webbrowser.open(panel._marketplace_browse_url)).grid(row=0,column=3,sticky="e")
+    toolbar=ttk.Frame(panel,style="Card.TFrame")
+    toolbar.grid(row=0,column=0,columnspan=4,sticky="ew",pady=(0,9))
+    ttk.Label(toolbar,text="Copy one listing from Facebook, then paste it here. CarScout does not scan Facebook.",
+              background=palette["SURFACE"],foreground=palette["TEXT"],wraplength=550,
+              justify="left").pack(anchor="w",pady=(0,8))
+    ttk.Button(toolbar,text="Open Facebook ↗",command=lambda:webbrowser.open(panel._marketplace_browse_url)).pack(side="left")
+    ttk.Button(toolbar,text="Paste listing",style="Primary.TButton",command=lambda:paste_listing()).pack(side="left",padx=7)
+    ttk.Button(toolbar,text="Import CSV",command=lambda:batch()).pack(side="right")
     ttk.Label(panel,text="Full description").grid(row=5,column=0,sticky="nw",pady=4)
     description=tk.Text(panel,height=5,wrap="word",background=palette["SURFACE"],foreground=palette["TEXT"],insertbackground=palette["TEXT"])
     description.grid(row=5,column=1,columnspan=3,sticky="ew",pady=4)
     panel._marketplace_description=description
-    result=tk.StringVar(value="Only qualified listings can enter CarScout. Verify seller claims separately.")
+    result=tk.StringVar(value="Review the details before importing. Include the listing link if it was not copied.")
     ttk.Label(panel,textvariable=result,wraplength=640).grid(row=7,column=0,columnspan=4,sticky="w")
     review_tree=ttk.Treeview(panel,columns=("title","price","mileage","reason"),show="headings",height=3)
     for col,width in (("title",165),("price",70),("mileage",75),("reason",270)):
         review_tree.heading(col,text=col.title())
         review_tree.column(col,width=width,stretch=col=="reason")
-    review_tree.grid(row=8,column=0,columnspan=4,sticky="ew",pady=4)
+    review_heading=ttk.Label(panel,text="Needs review (not ranked)",background=palette["SURFACE"],foreground=palette["TEXT"])
+    review_heading.grid(row=8,column=0,columnspan=4,sticky="w",pady=(8,0))
+    review_tree.grid(row=9,column=0,columnspan=4,sticky="ew",pady=4)
     review_urls={}
     def refresh_review():
         review_tree.delete(*review_tree.get_children())
@@ -184,6 +192,12 @@ def mount(parent, app, palette):
         for i,item in enumerate(getattr(app,"_marketplace_review",{}).values()):
             iid=str(i);review_urls[iid]=item.url
             review_tree.insert("","end",iid=iid,values=(item.title,"-" if item.price is None else "$"+format(item.price,","),"-" if item.mileage is None else format(item.mileage,","),item.reason))
+        if review_urls:
+            review_heading.grid()
+            review_tree.grid()
+        else:
+            review_heading.grid_remove()
+            review_tree.grid_remove()
     def open_review(_event=None):
         selected=review_tree.selection()
         if selected: webbrowser.open(review_urls[selected[0]])
@@ -194,7 +208,13 @@ def mount(parent, app, palette):
             item=inspect_candidate(vals["url"],vals["title"],description.get("1.0","end-1c"),parse_input(vals["price"]),parse_input(vals["miles"]),vals["city"],vals["state"])
             apply_outcomes(app,[item])
             refresh_review()
-            result.set(("Imported: "+item.title+" — $"+format(item.price,",")+". Seller-reported; filters still apply.") if item.vehicle is not None else item.status.title()+": "+item.reason)
+            if item.vehicle is not None:
+                hidden = bool(hasattr(app, "_current_result_keys") and
+                              app._vehicle_key(item.vehicle) not in app._current_result_keys)
+                result.set("Added: "+item.title+" — $"+format(item.price,",")+
+                           (". Current search filters hide it." if hidden else ". Find it in the results."))
+            else:
+                result.set(("Needs review: " if item.status=="review" else "Not imported: ")+item.reason)
         except (ValueError,OverflowError) as exc:
             result.set(str(exc))
     def batch():
@@ -221,16 +241,17 @@ def mount(parent, app, palette):
                 entry.insert(0,parsed.get(key,""))
             description.delete("1.0","end")
             description.insert("1.0",parsed.get("description",""))
-            result.set("Fields extracted. Check them against Facebook, fill missing fields and click Validate & import.")
+            result.set("Check the pasted details, then select Add listing." if parsed.get("url") else
+                       "Paste the Facebook listing link above, then review and add the listing.")
+            if not parsed.get("url"):
+                fields["url"].focus_set()
         except (ValueError,OverflowError,tk.TclError) as exc:
             result.set("Cannot paste listing: "+str(exc))
     panel._marketplace_paste=paste_listing
-    ttk.Button(panel,text="Paste listing",command=paste_listing).grid(row=6,column=0,sticky="w",pady=4)
     panel._marketplace_submit=submit
     panel._marketplace_result=result
     panel._marketplace_review_tree=review_tree
-    ttk.Button(panel,text="Validate & import",style="Primary.TButton",command=submit).grid(row=6,column=1,sticky="w",pady=4)
-    ttk.Button(panel,text="Import CSV",command=batch).grid(row=6,column=2,sticky="w",pady=4)
-    ttk.Button(panel,text="Close",command=panel.destroy).grid(row=6,column=3,sticky="e")
+    ttk.Button(panel,text="Add listing",style="Primary.TButton",command=submit).grid(row=6,column=1,sticky="w",pady=4)
+    ttk.Button(panel,text="Close",command=on_close or panel.destroy).grid(row=6,column=3,sticky="e")
     refresh_review()
     return panel

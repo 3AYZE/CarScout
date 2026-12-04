@@ -212,3 +212,16 @@ def test_batch_limit(tmp_path,monkeypatch):
     p.write_text("url,title,description,price,mileage,city,state\n"*3,encoding="utf8")
     with pytest.raises(ValueError,match="500 listings"):
         mi.read_batch(p)
+
+
+@pytest.mark.parametrize("description,mileage,state,expected_reason", [
+    ("Clean title. Tires have 2,000 miles.", None, "NV", "Mileage missing"),
+    ("Asking $2,000 plus your trade.", 48_000, "NV", "Conditional or incomplete"),
+    ("Available now.", 48_000, "ZZ", "valid U.S. state"),
+])
+def test_first_import_keeps_ambiguous_data_out_of_rankings(description,mileage,state,expected_reason):
+    from app.marketplace_import import inspect_candidate
+    candidate = inspect_candidate("https://www.facebook.com/marketplace/item/123/",
+        "2020 BMW M340i",description,2_000,mileage,"Las Vegas",state)
+    assert candidate.status=="review" and candidate.vehicle is None
+    assert expected_reason in candidate.reason

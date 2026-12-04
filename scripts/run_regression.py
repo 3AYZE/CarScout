@@ -4,7 +4,7 @@ import sys
 
 def main():
     base=[sys.executable,"-m","pytest","-q"]
-    gui=["test_marketplace_windows_ui","test_preview_layout_and_theme_windows"]
+    gui=["test_marketplace_windows_ui","test_preview_layout_and_theme_windows","test_first_run_find_flow_windows"]
     if sys.platform!="win32":
         return subprocess.call(base)
     commands=[base+["-k","not ("+" or ".join(gui)+")"]]

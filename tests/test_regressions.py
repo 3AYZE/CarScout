@@ -928,3 +928,62 @@ def test_corrupt_settings_and_saved_rows_keep_user_state(catalog):
     assert store.get_setting("legacy_location") == "Las Vegas, NV"
     assert store.get_setting("missing-setting", 7) == 7
     assert {x.get("id") for x in store.list_saved()} == {"readable"}
+
+
+def test_first_run_find_flow_windows(catalog, monkeypatch):
+    import sys
+    if sys.platform!="win32": pytest.skip("Windows GUI validation")
+    import desktop_app
+    from desktop_app import CarScoutApp
+    app=CarScoutApp()
+    try:
+        monkeypatch.setattr(app,"ensure_price_reference",lambda *a,**k:None)
+        monkeypatch.setattr(app,"_schedule_price_references",lambda *a,**k:None)
+        monkeypatch.setattr(desktop_app.messagebox,"showerror",
+                            lambda *a,**k:pytest.fail("First-run search validation should be inline"))
+        app.geometry("1180x700"); app.update_idletasks()
+        assert app.location_entry.winfo_viewable()
+        assert app.search_button.cget("text")=="Search cars"
+        assert app.location_entry.master is app.search_button.master
+        assert not app.more_filters.winfo_manager()
+        assert "New search" in app.results_table.empty_label.cget("text")
+        assert not app.selection_panel.preview_body.winfo_manager()
+        app.run_search()
+        assert "Enter a city and state" in app.search_feedback.get()
+        app.location_var.set("Las Vegas, NV")
+        assert app.search_feedback.get()==""
+        app.no_structural_var.set(True)
+        assert "1 active" in app.more_filters_button.cget("text")
+        app._toggle_more_filters()
+        assert app.more_filters.winfo_manager()
+        app._toggle_more_filters()
+        app.show_settings()
+        app.show_find()
+        assert app.location_var.get()=="Las Vegas, NV"
+        assert not app.more_filters.winfo_manager()
+        assert "1 active" in app.more_filters_button.cget("text")
+
+        # Importing should not submit a background search, even on a blank profile.
+        def forbid_search():
+            pytest.fail("Import must not trigger a dealership inventory search")
+        app.run_search=forbid_search
+        app.reset_filters()
+        app.location_var.set("")
+        class Popup:
+            def destroy(self): pass
+        v=car(price=12_000,mileage=45_000)
+        app._finish_import(Popup(),v)
+        app.update_idletasks()
+        assert app.results_table.selected_row()[0].id==v.id
+        assert not app.results_table.empty_label.winfo_manager()
+        assert app.selection_panel.preview_body.winfo_viewable()
+        assert app.selection_panel.deal_btn.winfo_viewable()
+        assert "unavailable" in app.results_table.hint_label.cget("text")
+
+        app.open_marketplace()
+        app.update_idletasks()
+        assert app._marketplace_panel.winfo_toplevel() is not app
+        assert not app._marketplace_panel._marketplace_review_tree.winfo_manager()
+        app._marketplace_panel.winfo_toplevel().destroy()
+    finally:
+        app._on_close()

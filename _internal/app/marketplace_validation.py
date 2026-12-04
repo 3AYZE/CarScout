@@ -5,6 +5,8 @@ are not independently verified. Ambiguous listings must not enter inventory.
 """
 import re
 
+US_STATES=frozenset("AL AK AZ AR CA CO CT DE FL GA HI ID IL IN IA KS KY LA ME MD MA MI MN MS MO MT NE NV NH NJ NM NY NC ND OH OK OR PA RI SC SD TN TX UT VT VA WA WV WI WY DC".split())
+
 PART=r'body\s*kit|bumper|headlights?|tail\s*lights?|wheels?|rims?|engine|transmission|exhaust|spoiler|fenders?|hood|doors?|seats?|tires?'
 NUM=r'\d[\d,]*(?:\.\d+)?\s*[kK]?'
 
@@ -58,7 +60,7 @@ def analyze(title,desc,price,miles=None,status='available'):
         return review('Reported major condition issue')
     if hit(r'\b(?:wire transfer only|gift cards? only|crypto only|pay (?:a |the )?deposit before (?:seeing|viewing|inspection)|deposit required before (?:seeing|viewing|inspection)|no in.person inspection|cannot (?:show|inspect) (?:the )?car|shipping only|seller is overseas)\b'):
         return review('Transaction risk needs verification')
-    if hit(r'\b(?:price (?:is )?(?:after|with) (?:a |your |the )?(?:trade.in|rebate|tax credit|financing|incentives|trade)|(?:must|required to) finance|with approved credit only|financing required|financing only|(?:cash|out.the.door) price (?:varies|on request)|price (?:does not|doesn.t) include (?:the )?(?:mandatory|dealer|reconditioning|destination)|(?:plus|excluding|not including) (?:a |the )?(?:\$[\d,.]+\s*)?(?:mandatory |dealer |doc(?:umentation)? |reconditioning |destination |market adjustment )?(?:fee|fees|add.ons)|mandatory (?:add.ons|dealer fees|packages)|price excludes (?:dealer fees|mandatory fees)|(?:price|amount) (?:is )?(?:remaining balance|equity only)|(?:pay|price) (?:the )?difference|price per (?:wheel|piece|part)|price for (?:a |the )?deposit|plus payoff|cash plus trade|price (?:is )?in canadian dollars|cad only|price (?:is )?in pesos)\b|\+\s*(?:mandatory |dealer |doc(?:umentation)? |reconditioning )?fees\b',d):
+    if hit(r'\b(?:price (?:is )?(?:after|with) (?:a |your |the )?(?:trade.in|rebate|tax credit|financing|incentives|trade)|(?:must|required to) finance|with approved credit only|financing required|financing only|(?:cash|out.the.door) price (?:varies|on request)|price (?:does not|doesn.t) include (?:the )?(?:mandatory|dealer|reconditioning|destination)|(?:plus|excluding|not including) (?:a |the )?(?:\$[\d,.]+\s*)?(?:mandatory |dealer |doc(?:umentation)? |reconditioning |destination |market adjustment )?(?:fee|fees|add.ons)|mandatory (?:add.ons|dealer fees|packages)|price excludes (?:dealer fees|mandatory fees)|(?:price|amount) (?:is )?(?:remaining balance|equity only)|(?:pay|price) (?:the )?difference|price per (?:wheel|piece|part)|price for (?:a |the )?deposit|plus payoff|cash plus trade|plus (?:your |a |the )?trade(?:[ -]in)?|price (?:is )?in canadian dollars|cad only|price (?:is )?in pesos)\b|\+\s*(?:mandatory |dealer |doc(?:umentation)? |reconditioning )?fees\b',d):
         return review('Conditional or incomplete cash purchase price')
     if hit(r'\b(?:both cars|both vehicles|each car|each vehicle|multiple cars available|several cars available|price (?:is )?for (?:one|each)|prices (?:start|starting) (?:at|from)|starting at\s*\$|from\s*\$\s*\d)\b',d):
         return review('Listing scope ambiguous')
@@ -102,13 +104,13 @@ def analyze(title,desc,price,miles=None,status='available'):
         dm=number(body.group(1))
         if miles is not None and miles!=dm: return review('Conflicting mileage')
         miles=dm
-    elif len(generic)==1 and not hit(r'\b(?:engine|motor|transmission)\b',d):
+    elif len(generic)==1 and not hit(r'\b(?:engine|motor|transmission|tires?|wheels?|battery|warranty|oil change|since rebuild)\b',d):
         dm=number(generic[0])
         if miles is not None and miles!=dm: return review('Conflicting mileage')
         miles=dm
     elif len(set(generic))>1 and not body:
         return review('Multiple mileage values')
-    elif not generic and not hit(r'\b(?:engine|motor|transmission)\b',d):
+    elif not generic and not hit(r'\b(?:engine|motor|transmission|tires?|wheels?|battery|warranty|oil change|since rebuild)\b',d):
         km=re.findall(r'('+NUM+r')\s*km\b',d)
         if len(km)==1:
             dm=round(number(km[0])/1.609344)

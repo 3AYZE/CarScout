@@ -1,10 +1,10 @@
 """Parse user-selected text locally; no browser, clipboard polling, or network."""
 import re
 from .marketplace_links import route
+from .marketplace_validation import US_STATES
 
 MAX_TEXT=60000
 AMOUNT=r'\$?\s*\d[\d,]{0,12}(?:\.\d{1,3})?\s*[kK]?'
-STATES=set("AL AK AZ AR CA CO CT DE FL GA HI ID IL IN IA KS KY LA ME MD MA MI MN MS MO MT NE NV NH NJ NM NY NC ND OH OK OR PA RI SC SD TN TX UT VT VA WA WV WI WY DC".split())
 
 
 def extract(text):
@@ -38,7 +38,7 @@ def extract(text):
         mileage=re.fullmatch(r"(?:mileage|odometer|vehicle miles|driven)\s*:?\s*("+AMOUNT+r")\s*(?:miles|mi)?",line,re.I)
         if mileage: miles.add(parse_input(mileage.group(1)))
         loc=re.fullmatch(r"(?:location\s*:\s*|listed in\s+)?([A-Za-z][A-Za-z .'\-]{0,70}),\s*([A-Za-z]{2})",line,re.I)
-        if loc and loc.group(2).upper() in STATES: locations.add((loc.group(1).strip(),loc.group(2).upper()))
+        if loc and loc.group(2).upper() in US_STATES: locations.add((loc.group(1).strip(),loc.group(2).upper()))
     if len(titles)>1: raise ValueError("Multiple vehicle titles found. Copy one listing at a time.")
     if titles: result["title"]=next(iter(titles))
     if len(prices)==1: result["price"]=str(next(iter(prices)))
