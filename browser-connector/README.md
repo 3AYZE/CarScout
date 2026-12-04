@@ -2,7 +2,7 @@
 
 1. Extract this connector ZIP into a folder you can keep.
 2. In Chrome, open `chrome://extensions`; in Edge, open `edge://extensions`. Turn on **Developer mode**, select **Load unpacked**, and choose the folder containing `manifest.json`.
-3. In CarScout, use **Import a listing → Set up Marketplace auto-detect → Enable and copy pairing code**.
+3. In CarScout, use **Facebook Marketplace → Set up browser auto-detect → Enable and copy pairing code**.
 4. Open the extension from the browser's Extensions menu, paste the code and select **Connect**. Approve Facebook tab access if you want links detected.
 5. With CarScout running, open one Marketplace listing in an active browser tab. Click **Review Facebook listing** in CarScout to use the detected URL. Copy the listing text and review it as usual. Browsing pages, non-Facebook tabs and private windows are ignored. Other products with the same individual listing URL format can produce a suggestion, but still have to pass vehicle validation.
 

@@ -1,7 +1,7 @@
- # Marketplace import
+# Facebook Marketplace import
 
-Open Find Cars > Marketplace. Paste the listing details or import a UTF-8 CSV with columns url,title,description,price,mileage,city,state. Free and incomplete candidates appear in a separate session review list. Double-click to open the listing. New snapshots replace previous accepted imports by URL. No automated Facebook discovery, credential capture or new dependencies. Review entries are session-only. Existing rolling release is unchanged.
+Click **Facebook Marketplace** in the top bar. Paste a listing link and the details you choose to copy, or import a UTF-8 CSV with columns `url,title,description,price,mileage,city,state`. Incomplete or suspicious listings stay in the review list rather than becoming ranked results.
 
-Facebook links pasted into Import Listing URL are now routed into the built-in Marketplace panel. Category/search pages are browsing links, not individual vehicles. Use Open Marketplace to view them in your normal browser; copy an individual listing and its details into the panel. Generic network import never attempts Facebook URLs.
+**Auto-detect is optional.** In the Marketplace window, choose **Set up browser auto-detect → Save Browser Connector ZIP**. Extract the ZIP, then load the extracted folder from Developer mode in Chrome or Edge Extensions. In CarScout, choose **Enable and copy pairing code** and paste it into the connector. When you open an individual Marketplace listing, CarScout offers **Review Facebook listing**. It transfers the link only; you review and confirm any import yourself.
 
-Paste listing reads clipboard text only when explicitly clicked, parses a single recognizable listing header, and fills fields for user review. No browser capture, automatic scanning, or login access. Ambiguous fields remain blank. CSV batches are bounded at 500 rows and 8 MiB. The user must still validate the imported snapshot.
+Browsing pages, page content, sign-in data, and private tabs are not imported. The app's normal search does not scan Facebook. You can turn the connector off at any time, or continue using paste without installing it.

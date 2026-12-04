@@ -984,8 +984,17 @@ def test_first_run_find_flow_windows(catalog, monkeypatch):
         assert app.selection_panel.deal_btn.winfo_manager()=="grid"
         assert "unavailable" in app.results_table.hint_label.cget("text")
 
-        app.open_marketplace()
+        assert app.nav_marketplace.winfo_manager()=="pack"
+        assert app.nav_marketplace.cget("text")=="Facebook Marketplace"
+        app.nav_marketplace.invoke()
         app.update_idletasks()
+        marketplace_window = app._marketplace_panel.winfo_toplevel()
+        assert any(
+            button.cget("text")=="Set up browser auto-detect"
+            for row in marketplace_window.winfo_children()
+            for button in row.winfo_children()
+            if isinstance(button, desktop_app.ttk.Button)
+        )
         assert app._marketplace_panel.winfo_toplevel() is not app
         assert not app._marketplace_panel._marketplace_review_tree.winfo_manager()
         app._marketplace_panel.winfo_toplevel().destroy()

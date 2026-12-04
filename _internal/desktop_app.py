@@ -28,6 +28,7 @@ from app.vehicle_options import BODY_OPTIONS, CATEGORY_OPTIONS, FUEL_OPTIONS, DR
 from app.evidence import merge, market_estimates, fresh, new_price_fresh
 from app.scoring import score, CURRENT_YEAR, deal_value_label, comparable_reference
 from app import store, bulk_catalog, updater, owned_catalog
+from app.connector_export import save_connector_zip
 from app.build_info import VERSION, BUILD
 
 APP_NAME = "CarScout Free"
@@ -1390,6 +1391,9 @@ class CarScoutApp(tk.Tk):
         self.nav_find.pack(side="left")
         self.nav_saved = ttk.Button(self.top, text="Saved", style="Nav.TButton", command=self.show_saved)
         self.nav_saved.pack(side="left", padx=(4, 0))
+        self.nav_marketplace = ttk.Button(self.top, text="Facebook Marketplace", style="Nav.TButton",
+                                          command=self.open_marketplace)
+        self.nav_marketplace.pack(side="left", padx=(4, 0))
         self.nav_settings = ttk.Button(self.top, text="Settings", style="Nav.TButton", command=self.show_settings)
         self.nav_settings.pack(side="right")
         self.nav_browser_notice = ttk.Frame(self.top, style="Top.TFrame")
@@ -1589,14 +1593,8 @@ class CarScoutApp(tk.Tk):
         query.grid(row=3, column=0, columnspan=2, sticky="ew")
         for field in (self.location_entry, max_price, query):
             field.bind("<Return>", lambda _e: self.run_search())
-        import_button = ttk.Menubutton(topbar, text="Import a listing ▾")
-        import_button.grid(row=3, column=2, padx=(9, 0), sticky="ew")
-        import_menu = tk.Menu(import_button, tearoff=False)
-        import_menu.add_command(label="Facebook Marketplace (paste or CSV)", command=self.open_marketplace)
-        import_menu.add_command(label="Paste a vehicle listing link", command=self.import_url)
-        import_menu.add_separator()
-        import_menu.add_command(label="Set up Marketplace auto-detect", command=self._browser_setup)
-        import_button.configure(menu=import_menu)
+        ttk.Button(topbar, text="Paste listing link", command=self.import_url).grid(
+            row=3, column=2, padx=(9, 0), sticky="ew")
 
         self.search_feedback = tk.StringVar()
         self.search_feedback_label = ttk.Label(topbar, textvariable=self.search_feedback,
@@ -2346,18 +2344,36 @@ class CarScoutApp(tk.Tk):
         self._browser_listing_url = None
         self.nav_browser_notice.pack_forget()
 
+    def _save_browser_connector(self, parent):
+        path = filedialog.asksaveasfilename(parent=parent, title="Save CarScout Browser Connector",
+                                            defaultextension=".zip", initialfile="CarScout-Browser-Connector.zip",
+                                            filetypes=[("ZIP archive", "*.zip")])
+        if not path:
+            return
+        try:
+            save_connector_zip(Path(path))
+        except OSError as exc:
+            messagebox.showerror("Browser Connector", f"Could not save the connector: {exc}", parent=parent)
+            return
+        self._browser_status.set("Connector saved. Extract the ZIP, then load its folder in your browser's Extensions page.")
+
     def _browser_setup(self):
         import secrets
         window = tk.Toplevel(self)
         window.title("Marketplace auto-detect")
-        window.geometry("550x280")
+        window.geometry("560x350")
+        window.minsize(520, 325)
         window.transient(self)
         window.configure(bg=BG)
         card = ttk.Frame(window, style="Card.TFrame", padding=16)
         card.pack(fill="both", expand=True, padx=12, pady=12)
         ttk.Label(card, text="Marketplace auto-detect", style="Section.TLabel").pack(anchor="w")
-        ttk.Label(card, text="Load the CarScout Browser Connector in Chrome or Edge. Enable it here, then paste the pairing code into the extension.",
+        ttk.Label(card, text="1. Save and extract the connector. Open chrome://extensions or edge://extensions, turn on Developer mode, and choose Load unpacked.",
                   style="Sub.TLabel", wraplength=480, justify="left").pack(anchor="w", pady=(6, 4))
+        ttk.Button(card, text="Save Browser Connector ZIP…", command=lambda: self._save_browser_connector(window)).pack(
+            anchor="w", pady=(2, 8))
+        ttk.Label(card, text="2. Enable and copy the code below, then paste it into the extension and select Connect.",
+                  style="Sub.TLabel", wraplength=480, justify="left").pack(anchor="w", pady=(0, 4))
         ttk.Label(card, text="Only an individual listing link is sent to this app. No page text, login or browsing history is read. Nothing is added until you confirm.",
                   style="Sub.TLabel", wraplength=480, justify="left").pack(anchor="w", pady=(0, 8))
         ttk.Label(card, textvariable=self._browser_status, style="Sub.TLabel",
@@ -2411,6 +2427,10 @@ class CarScoutApp(tk.Tk):
             window.transient(self)
             window.configure(bg=BG)
             window.bind("<Escape>", lambda _e: window.destroy())
+            toolbar = ttk.Frame(window, style="Card.TFrame", padding=(13, 9))
+            toolbar.pack(fill="x")
+            ttk.Label(toolbar, text="Paste works without setup.", style="Sub.TLabel").pack(side="left")
+            ttk.Button(toolbar, text="Set up browser auto-detect", command=self._browser_setup).pack(side="right")
             content = ScrollFrame(window, surface=True)
             content.pack(fill="both", expand=True)
             content.inner.columnconfigure(0, weight=1)

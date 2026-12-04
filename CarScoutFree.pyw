@@ -99,6 +99,12 @@ if __name__ == "__main__":
         if len(PdfReader(buffer).pages)!=1:
             app._on_close()
             raise SystemExit("PDF parser smoke test failed")
+        from zipfile import ZipFile
+        from app.connector_export import CONNECTOR_FILES, connector_zip
+        with ZipFile(io.BytesIO(connector_zip())) as connector:
+            if set(connector.namelist()) != set(CONNECTOR_FILES) or connector.testzip() is not None:
+                app._on_close()
+                raise SystemExit("Bundled browser connector smoke test failed")
         from app.marketplace_import import inspect_candidate, mount
         from tkinter import ttk
         from desktop_app import DARK

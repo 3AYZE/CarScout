@@ -36,7 +36,7 @@ jobs:
       - name: Build portable executable
         shell: pwsh
         run: |
-          python -m PyInstaller --noconfirm --clean --onefile --windowed --name CarScout --paths _internal --add-data "_internal/app/catalog_seed;app/catalog_seed" --add-data "_internal/app/catalog_owned;app/catalog_owned" --collect-all pydantic `
+          python -m PyInstaller --noconfirm --clean --onefile --windowed --name CarScout --paths _internal --add-data "_internal/app/catalog_seed;app/catalog_seed" --add-data "_internal/app/catalog_owned;app/catalog_owned" --add-data "browser-connector;browser-connector" --collect-all pydantic `
             --exclude-module tkinter.test --exclude-module pydoc --exclude-module doctest `
             --exclude-module pytest --exclude-module numpy --exclude-module matplotlib `
             --exclude-module scipy --exclude-module pandas CarScoutFree.pyw

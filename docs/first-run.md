@@ -6,4 +6,6 @@
 
 Make, model, year, mileage, and distance are available on the left. **More filters** shows how many additional rules are active even when collapsed. Saved filters and existing cars are not reset.
 
-To import your own listing, choose **Import a listing**. Paste a dealership link, or choose **Facebook Marketplace (paste or CSV)**. Facebook import uses listing text you choose to copy; it does not automatically scan Facebook. Imports don't start a dealership search.
+For a dealership link, use **Paste listing link**. For a Facebook listing, click **Facebook Marketplace** in the top bar. Paste details immediately or choose **Set up browser auto-detect** for Chrome/Edge. Imports don't start a dealership search.
+
+Recent used model years must save at least $3,000 and 15% versus a supported like-for-like new price or MSRP; mileage can raise the minimum. A genuine new offer takes priority when one is verified. Loose or missing trim prices don't automatically hide a car.
