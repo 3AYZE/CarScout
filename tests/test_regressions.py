@@ -942,7 +942,11 @@ def test_first_run_find_flow_windows(catalog, monkeypatch):
         monkeypatch.setattr(desktop_app.messagebox,"showerror",
                             lambda *a,**k:pytest.fail("First-run search validation should be inline"))
         app.geometry("1180x700"); app.update_idletasks()
-        assert app.location_entry.winfo_viewable()
+        # Hosted Windows may not map the root to a desktop; assert Tk's actual
+        # layout managers and geometry rather than OS window visibility.
+        assert app.location_entry.winfo_manager()=="grid"
+        assert app.location_entry.grid_info()["row"]==app.search_button.grid_info()["row"]
+        assert app.location_entry.winfo_reqwidth()>100
         assert app.search_button.cget("text")=="Search cars"
         assert app.location_entry.master is app.search_button.master
         assert not app.more_filters.winfo_manager()
@@ -976,8 +980,8 @@ def test_first_run_find_flow_windows(catalog, monkeypatch):
         app.update_idletasks()
         assert app.results_table.selected_row()[0].id==v.id
         assert not app.results_table.empty_label.winfo_manager()
-        assert app.selection_panel.preview_body.winfo_viewable()
-        assert app.selection_panel.deal_btn.winfo_viewable()
+        assert app.selection_panel.preview_body.winfo_manager()=="pack"
+        assert app.selection_panel.deal_btn.winfo_manager()=="grid"
         assert "unavailable" in app.results_table.hint_label.cget("text")
 
         app.open_marketplace()
