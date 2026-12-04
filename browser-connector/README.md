@@ -9,3 +9,5 @@
 The connector does not read page content, cookies, Facebook accounts, or browsing history. It sends only a canonical Marketplace item URL to CarScout on the same computer. It never auto-imports. The pairing code stays on this computer. Use **Disconnect** in the extension or **Turn off** in CarScout to stop it. Turning off CarScout's receiver rotates the code on the next setup.
 
 More help: [Chrome: Load an unpacked extension](https://developer.chrome.com/docs/extensions/get-started/tutorial/hello-world) · [Edge: Load an unpacked extension](https://learn.microsoft.com/en-us/microsoft-edge/extensions-chromium/getting-started/part1-simple-extension)
+
+The extension popup shows whether CarScout is reachable and offers **Send current listing** if you want to retry manually. In CarScout, **Dismiss** removes a detected link without touching your draft.

@@ -64,3 +64,39 @@ test("only active non-private listing tabs are forwarded, deduplicated and opt-i
   assert.equal(sent[0].opts.credentials, "omit");
   assert.equal(await deliver("https://facebook.com", pairingKey), false);
 });
+
+test("popup reports an offline pair and offers explicit send when online", async () => {
+  const pairingKey = "b".repeat(32);
+  const tab = {active: true, url: "https://www.facebook.com/marketplace/item/24/?context=secret"};
+  const drain = () => new Promise(resolve => setImmediate(resolve));
+  let online = false;
+  let nodes;
+  const sent = [];
+  globalThis.chrome = {
+    storage: {local:{get: async () => ({pairingKey})}},
+    permissions: {contains: async () => true},
+    tabs: {query: async () => [tab]}
+  };
+  globalThis.fetch = async (url, opts) => {
+    sent.push({url, opts});
+    return {status:online ? 204 : 503};
+  };
+  const source = (await load("popup.js")).replace('"./links.js"', JSON.stringify(linkModule));
+  async function popup(revision) {
+    nodes = Object.fromEntries(["code","connect","disconnect","sendCurrent","status"].map(name =>
+      [name, {listeners:{}, addEventListener(event, fn) { this.listeners[event] = fn; }}]));
+    globalThis.document = {querySelector: selector => nodes[selector.slice(1)]};
+    await import(dataUrl(source + "\n// test popup " + revision));
+    await drain();
+  }
+  await popup(1);
+  assert.match(nodes.status.textContent, /isn’t reachable/);
+  assert.equal(nodes.sendCurrent.disabled, true);
+  online = true;
+  await popup(2);
+  assert.match(nodes.status.textContent, /Connected/);
+  assert.equal(nodes.sendCurrent.disabled, false);
+  await nodes.sendCurrent.listeners.click();
+  assert.deepEqual(JSON.parse(sent.at(-1).opts.body), {url:"https://www.facebook.com/marketplace/item/24/"});
+  assert.match(nodes.status.textContent, /Link sent/);
+});

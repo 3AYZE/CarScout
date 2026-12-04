@@ -849,8 +849,8 @@ class CarScoutApp(tk.Tk):
             else:
                 if self._browser_bridge and generation == self._browser_generation:
                     self._browser_listing_url = url
-                    if not self.nav_browser_listing.winfo_manager():
-                        self.nav_browser_listing.pack(side="right", padx=(0, 9))
+                    if not self.nav_browser_notice.winfo_manager():
+                        self.nav_browser_notice.pack(side="right", padx=(0, 9))
             while processed < 24:
                 event = self._ui_events.get_nowait()
                 processed += 1
@@ -1392,8 +1392,13 @@ class CarScoutApp(tk.Tk):
         self.nav_saved.pack(side="left", padx=(4, 0))
         self.nav_settings = ttk.Button(self.top, text="Settings", style="Nav.TButton", command=self.show_settings)
         self.nav_settings.pack(side="right")
-        self.nav_browser_listing = ttk.Button(self.top, text="Review Facebook listing",
+        self.nav_browser_notice = ttk.Frame(self.top, style="Top.TFrame")
+        self.nav_browser_listing = ttk.Button(self.nav_browser_notice, text="Review Facebook listing",
                                                command=self._review_browser_listing)
+        self.nav_browser_listing.pack(side="left")
+        self.nav_browser_dismiss = ttk.Button(self.nav_browser_notice, text="Dismiss",
+                                              command=self._dismiss_browser_listing)
+        self.nav_browser_dismiss.pack(side="left", padx=(4, 0))
         self.body = ttk.Frame(self, style="Bg.TFrame")
         self.body.pack(fill="both", expand=True)
 
@@ -2335,8 +2340,11 @@ class CarScoutApp(tk.Tk):
                     parent=existing.winfo_toplevel()):
                 return
         self.open_marketplace(("item", url))
+        self._dismiss_browser_listing()
+
+    def _dismiss_browser_listing(self):
         self._browser_listing_url = None
-        self.nav_browser_listing.pack_forget()
+        self.nav_browser_notice.pack_forget()
 
     def _browser_setup(self):
         import secrets
@@ -2375,8 +2383,7 @@ class CarScoutApp(tk.Tk):
                 self._browser_bridge = None
             self._browser_pairing_key = ""
             store.set_setting("marketplace_browser_pairing", "")
-            self._browser_listing_url = None
-            self.nav_browser_listing.pack_forget()
+            self._dismiss_browser_listing()
             self._browser_status.set("Off. Re-enable it to get a new pairing code.")
             off.configure(state="disabled")
 

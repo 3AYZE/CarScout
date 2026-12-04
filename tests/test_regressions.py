@@ -1002,12 +1002,19 @@ def test_first_run_find_flow_windows(catalog, monkeypatch):
         app._browser_bridge.callback(url)
         app.after_cancel(app._poll_after_id)
         app._poll_ui_events()
-        assert app.nav_browser_listing.winfo_manager() == "pack"
+        assert app.nav_browser_notice.winfo_manager() == "pack"
         assert not app._marketplace_panel.winfo_exists()
         before = list(app.imported)
+        app.nav_browser_dismiss.invoke()
+        assert not app.nav_browser_notice.winfo_manager()
+        assert not app._marketplace_panel.winfo_exists()
+        assert app.imported == before
+        app._browser_bridge.callback(url)
+        app.after_cancel(app._poll_after_id)
+        app._poll_ui_events()
         app.nav_browser_listing.invoke()
         assert app._marketplace_panel._marketplace_fields["url"].get() == url
         assert app.imported == before
-        assert not app.nav_browser_listing.winfo_manager()
+        assert not app.nav_browser_notice.winfo_manager()
     finally:
         app._on_close()
