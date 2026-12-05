@@ -1,4 +1,4 @@
-name: Desktop regression tests
+name: Tests
 on:
   push:
   pull_request:
