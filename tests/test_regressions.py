@@ -928,3 +928,102 @@ def test_corrupt_settings_and_saved_rows_keep_user_state(catalog):
     assert store.get_setting("legacy_location") == "Las Vegas, NV"
     assert store.get_setting("missing-setting", 7) == 7
     assert {x.get("id") for x in store.list_saved()} == {"readable"}
+
+
+def test_first_run_find_flow_windows(catalog, monkeypatch):
+    import sys
+    if sys.platform!="win32": pytest.skip("Windows GUI validation")
+    import desktop_app
+    from desktop_app import CarScoutApp
+    app=CarScoutApp()
+    try:
+        monkeypatch.setattr(app,"ensure_price_reference",lambda *a,**k:None)
+        monkeypatch.setattr(app,"_schedule_price_references",lambda *a,**k:None)
+        monkeypatch.setattr(desktop_app.messagebox,"showerror",
+                            lambda *a,**k:pytest.fail("First-run search validation should be inline"))
+        app.geometry("1180x700"); app.update_idletasks()
+        # Hosted Windows may not map the root to a desktop; assert Tk's actual
+        # layout managers and geometry rather than OS window visibility.
+        assert app.location_entry.winfo_manager()=="grid"
+        assert app.location_entry.grid_info()["row"]==app.search_button.grid_info()["row"]
+        assert app.location_entry.winfo_reqwidth()>100
+        assert app.search_button.cget("text")=="Search cars"
+        assert app.location_entry.master is app.search_button.master
+        assert not app.more_filters.winfo_manager()
+        assert "New search" in app.results_table.empty_label.cget("text")
+        assert not app.selection_panel.preview_body.winfo_manager()
+        app.run_search()
+        assert "Enter a city and state" in app.search_feedback.get()
+        app.location_var.set("Las Vegas, NV")
+        assert app.search_feedback.get()==""
+        app.no_structural_var.set(True)
+        assert "1 active" in app.more_filters_button.cget("text")
+        app._toggle_more_filters()
+        assert app.more_filters.winfo_manager()
+        app._toggle_more_filters()
+        app.show_settings()
+        app.show_find()
+        assert app.location_var.get()=="Las Vegas, NV"
+        assert not app.more_filters.winfo_manager()
+        assert "1 active" in app.more_filters_button.cget("text")
+
+        # Importing should not submit a background search, even on a blank profile.
+        def forbid_search():
+            pytest.fail("Import must not trigger a dealership inventory search")
+        app.run_search=forbid_search
+        app.reset_filters()
+        app.location_var.set("")
+        class Popup:
+            def destroy(self): pass
+        v=car(price=12_000,mileage=45_000)
+        app._finish_import(Popup(),v)
+        app.update_idletasks()
+        assert app.results_table.selected_row()[0].id==v.id
+        assert not app.results_table.empty_label.winfo_manager()
+        assert app.selection_panel.preview_body.winfo_manager()=="pack"
+        assert app.selection_panel.deal_btn.winfo_manager()=="grid"
+        assert "unavailable" in app.results_table.hint_label.cget("text")
+
+        assert app.nav_marketplace.winfo_manager()=="pack"
+        assert app.nav_marketplace.cget("text")=="Facebook Marketplace"
+        app.nav_marketplace.invoke()
+        app.update_idletasks()
+        marketplace_window = app._marketplace_panel.winfo_toplevel()
+        assert any(
+            button.cget("text")=="Set up browser auto-detect"
+            for row in marketplace_window.winfo_children()
+            for button in row.winfo_children()
+            if isinstance(button, desktop_app.ttk.Button)
+        )
+        assert app._marketplace_panel.winfo_toplevel() is not app
+        assert not app._marketplace_panel._marketplace_review_tree.winfo_manager()
+        app._marketplace_panel.winfo_toplevel().destroy()
+
+        # A detected link offers review without opening or importing anything.
+        from app import browser_bridge
+        class FakeBridge:
+            def __init__(self, key, callback):
+                self.callback = callback
+            def close(self): pass
+        monkeypatch.setattr(browser_bridge, "BrowserBridge", FakeBridge)
+        assert app._start_browser_bridge("a"*32)
+        url = "https://www.facebook.com/marketplace/item/456/"
+        app._browser_bridge.callback(url)
+        app.after_cancel(app._poll_after_id)
+        app._poll_ui_events()
+        assert app.nav_browser_notice.winfo_manager() == "pack"
+        assert not app._marketplace_panel.winfo_exists()
+        before = list(app.imported)
+        app.nav_browser_dismiss.invoke()
+        assert not app.nav_browser_notice.winfo_manager()
+        assert not app._marketplace_panel.winfo_exists()
+        assert app.imported == before
+        app._browser_bridge.callback(url)
+        app.after_cancel(app._poll_after_id)
+        app._poll_ui_events()
+        app.nav_browser_listing.invoke()
+        assert app._marketplace_panel._marketplace_fields["url"].get() == url
+        assert app.imported == before
+        assert not app.nav_browser_notice.winfo_manager()
+    finally:
+        app._on_close()

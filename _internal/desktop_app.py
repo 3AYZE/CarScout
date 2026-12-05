@@ -28,6 +28,7 @@ from app.vehicle_options import BODY_OPTIONS, CATEGORY_OPTIONS, FUEL_OPTIONS, DR
 from app.evidence import merge, market_estimates, fresh, new_price_fresh
 from app.scoring import score, CURRENT_YEAR, deal_value_label, comparable_reference
 from app import store, bulk_catalog, updater, owned_catalog
+from app.connector_export import save_connector_zip
 from app.build_info import VERSION, BUILD
 
 APP_NAME = "CarScout Free"
@@ -358,15 +359,15 @@ class ResultsTable(ttk.Frame):
     COLUMNS = ("vehicle", "price", "original_msrp", "latest_new", "mileage", "verdict")
     HEADINGS = {
         "vehicle": "Vehicle",
-        "price": "Price",
-        "original_msrp": "Original MSRP",
+        "price": "Asking price",
+        "original_msrp": "Orig. MSRP",
         "latest_new": "New MSRP",
         "mileage": "Mileage",
-        "verdict": "Value",
+        "verdict": "Deal rating",
     }
     WIDTHS = {
         "vehicle": 220,
-        "price": 78,
+        "price": 92,
         "original_msrp": 115,
         "latest_new": 115,
         "mileage": 82,
@@ -394,6 +395,15 @@ class ResultsTable(ttk.Frame):
         self.tree.grid(row=0, column=0, sticky="nsew")
         self.vbar.grid(row=0, column=1, sticky="ns")
         self.hbar.grid(row=1, column=0, sticky="ew")
+
+        self.empty_label = ttk.Label(wrap, background=SURFACE, foreground=TEXT, anchor="center",
+                                     justify="center", wraplength=300)
+        self.empty_label.place(relx=.5, rely=.43, anchor="center")
+        self.hint_label = ttk.Label(self, style="Sub.TLabel", wraplength=325,
+                                    padding=(8, 4), justify="left")
+        self.hint_label.pack(fill="x")
+        self.bind("<Configure>", lambda event: self.hint_label.configure(
+            wraplength=max(150, event.width-20)), add="+")
 
         self._headings = self.HEADINGS
         for col in self.COLUMNS:
@@ -544,9 +554,13 @@ class ResultsTable(ttk.Frame):
         if row:
             self.app.show_vehicle(row[0])
 
-    # Retained compatibility helpers used by older app actions/tests.
-    def set_hint(self, _text: str):
-        pass
+    def set_hint(self, text: str, *, empty: bool = False):
+        self.hint_label.configure(text="" if empty else text)
+        self.empty_label.configure(text=text if empty else "")
+        if empty:
+            self.empty_label.place(relx=.5, rely=.43, anchor="center")
+        else:
+            self.empty_label.place_forget()
 
 
 class SelectionPanel(ttk.Frame):
@@ -561,64 +575,69 @@ class SelectionPanel(ttk.Frame):
         head = ttk.Frame(self, style="Top.TFrame")
         head.pack(fill="x")
         self.title_var = tk.StringVar(value="Select a vehicle")
-        self.sub_var = tk.StringVar(value="Choose a result to preview the deal.")
+        self.sub_var = tk.StringVar(value="Select a result to see prices, history and listing actions.")
         ttk.Label(head, textvariable=self.title_var, background=SURFACE, foreground=TEXT, font=("Segoe UI", 12, "bold"), wraplength=260).pack(anchor="w")
         ttk.Label(head, textvariable=self.sub_var, background=SURFACE, foreground=MUTED, font=("Segoe UI", 8), wraplength=260).pack(anchor="w", pady=(3, 8))
 
-        self.photo = AsyncPhoto(self, width=250, height=138)
+        self.preview_body = ttk.Frame(self, style="Card.TFrame")
+        actions = ttk.Frame(self.preview_body, style="Top.TFrame")
+        actions.pack(fill="x", pady=(0, 10))
+        self.deal_btn = ttk.Button(actions, text="Open listing ↗", style="Primary.TButton", command=self._deal, state="disabled")
+        self.deal_btn.grid(row=0, column=0, columnspan=2, sticky="ew", pady=(0, 6))
+        self.save_btn = ttk.Button(actions, text="Save", command=self._save, state="disabled")
+        self.save_btn.grid(row=1, column=0, sticky="ew", padx=(0, 4))
+        self.compare_btn = ttk.Button(actions, text="Add to compare", command=self._compare, state="disabled")
+        self.compare_btn.grid(row=1, column=1, sticky="ew", padx=(4, 0))
+        self.details_btn = ttk.Button(actions, text="Vehicle details", command=self._details, state="disabled")
+        self.details_btn.grid(row=2, column=0, columnspan=2, sticky="ew", pady=(6, 0))
+        actions.columnconfigure(0, weight=1); actions.columnconfigure(1, weight=1)
+
+        self.photo = AsyncPhoto(self.preview_body, width=250, height=138)
         self.photo.pack(fill="x", pady=(0, 10))
 
         self.meta_var = tk.StringVar(value="")
-        ttk.Label(self, textvariable=self.meta_var, background=SURFACE, foreground=MUTED, font=("Segoe UI", 8), wraplength=260).pack(anchor="w", pady=(0, 10))
+        ttk.Label(self.preview_body, textvariable=self.meta_var, background=SURFACE, foreground=MUTED, font=("Segoe UI", 8), wraplength=260).pack(anchor="w", pady=(0, 10))
 
-        self._section_title("Used vs Latest Model")
-        compare = ttk.Frame(self, style="Top.TFrame")
+        self._section_title("Price comparison")
+        compare = ttk.Frame(self.preview_body, style="Top.TFrame")
         compare.pack(fill="x", pady=(0, 10))
         self.used_var = tk.StringVar(value="-")
         self.original_var = tk.StringVar(value="-")
         self.latest_var = tk.StringVar(value="-")
         self.new_listing_var = tk.StringVar(value="-")
         self.savings_var = tk.StringVar(value="-")
-        self._kv_row(compare, "Used price", self.used_var)
-        self._kv_row(compare, "Original MSRP", self.original_var)
-        self._kv_row(compare, "Latest model MSRP", self.latest_var)
-        self._kv_row(compare, "Best nearby new", self.new_listing_var)
+        self._kv_row(compare, "Asking price", self.used_var)
+        self._kv_row(compare, "Original sticker price", self.original_var)
+        self._kv_row(compare, "Current model MSRP", self.latest_var)
+        self._kv_row(compare, "Nearby new asking price", self.new_listing_var)
         self._kv_row(compare, "Price difference", self.savings_var, bold=True)
 
         self.verdict_var = tk.StringVar(value="-")
         self.reason_var = tk.StringVar(value="")
-        verdict = ttk.Frame(self, style="Soft.TFrame", padding=10)
+        verdict = ttk.Frame(self.preview_body, style="Soft.TFrame", padding=10)
         verdict.pack(fill="x", pady=(0, 10))
-        ttk.Label(verdict, text="Verdict", background=SURFACE_ALT, foreground=MUTED, font=("Segoe UI", 8, "bold")).pack(anchor="w")
+        ttk.Label(verdict, text="Deal rating", background=SURFACE_ALT, foreground=MUTED, font=("Segoe UI", 8, "bold")).pack(anchor="w")
         self.verdict_label = ttk.Label(verdict, textvariable=self.verdict_var, background=SURFACE_ALT, foreground=TEXT, font=("Segoe UI", 11, "bold"))
         self.verdict_label.pack(anchor="w", pady=(3, 1))
         ttk.Label(verdict, textvariable=self.reason_var, background=SURFACE_ALT, foreground=MUTED, font=("Segoe UI", 8), wraplength=245).pack(anchor="w")
 
         self._section_title("History")
         self.history_var = tk.StringVar(value="History data appears here.")
-        ttk.Label(self, textvariable=self.history_var, background=SURFACE, foreground=TEXT, font=("Segoe UI", 8), wraplength=260, justify="left").pack(anchor="w", pady=(0, 10))
+        ttk.Label(self.preview_body, textvariable=self.history_var, background=SURFACE, foreground=TEXT, font=("Segoe UI", 8), wraplength=260, justify="left").pack(anchor="w", pady=(0, 10))
 
         self.sources_var = tk.StringVar(value="Sources: —")
-        ttk.Label(self, textvariable=self.sources_var, background=SURFACE, foreground=MUTED, font=("Segoe UI", 8), wraplength=260).pack(anchor="w", pady=(0, 10))
+        ttk.Label(self.preview_body, textvariable=self.sources_var, background=SURFACE, foreground=MUTED, font=("Segoe UI", 8), wraplength=260).pack(anchor="w", pady=(0, 10))
 
-        actions = ttk.Frame(self, style="Top.TFrame")
-        actions.pack(fill="x")
-        self.details_btn = ttk.Button(actions, text="View Details", style="Primary.TButton", command=self._details, state="disabled")
-        self.details_btn.grid(row=0, column=0, columnspan=2, sticky="ew", pady=(0, 6))
-        self.save_btn = ttk.Button(actions, text="Save", command=self._save, state="disabled")
-        self.save_btn.grid(row=1, column=0, sticky="ew", padx=(0, 4))
-        self.compare_btn = ttk.Button(actions, text="Compare", command=self._compare, state="disabled")
-        self.compare_btn.grid(row=1, column=1, sticky="ew", padx=(4, 0))
-        self.deal_btn = ttk.Button(actions, text="View Deal ↗", style="Primary.TButton", command=self._deal, state="disabled")
-        self.deal_btn.grid(row=2, column=0, columnspan=2, sticky="ew", pady=(6, 0))
-        self.research_btn = ttk.Button(actions, text="Research pricing", command=self._research, state="disabled")
-        self.research_btn.grid(row=3, column=0, columnspan=2, sticky="ew", pady=(6, 0))
-        self.log_btn = ttk.Button(actions, text="Price research log", command=self._log, state="disabled")
-        self.log_btn.grid(row=4, column=0, columnspan=2, sticky="ew", pady=(6, 0))
-        actions.columnconfigure(0, weight=1); actions.columnconfigure(1, weight=1)
+        advanced = ttk.Frame(self.preview_body, style="Top.TFrame")
+        advanced.pack(fill="x")
+        advanced.columnconfigure(0, weight=1)
+        self.research_btn = ttk.Button(advanced, text="Research pricing", command=self._research, state="disabled")
+        self.research_btn.grid(row=0, column=0, columnspan=2, sticky="ew", pady=(6, 0))
+        self.log_btn = ttk.Button(advanced, text="Price research log", command=self._log, state="disabled")
+        self.log_btn.grid(row=1, column=0, columnspan=2, sticky="ew", pady=(6, 0))
 
     def _section_title(self, text):
-        ttk.Label(self, text=text, background=SURFACE, foreground=TEXT, font=("Segoe UI", 9, "bold")).pack(anchor="w", pady=(2, 5))
+        ttk.Label(self.preview_body, text=text, background=SURFACE, foreground=TEXT, font=("Segoe UI", 9, "bold")).pack(anchor="w", pady=(2, 5))
 
     def _kv_row(self, parent, key, var, bold=False):
         row = ttk.Frame(parent, style="Top.TFrame")
@@ -630,8 +649,9 @@ class SelectionPanel(ttk.Frame):
 
     def clear(self):
         self.vehicle = None; self.breakdown = None
+        self.preview_body.pack_forget()
         self.title_var.set("Select a vehicle")
-        self.sub_var.set("Choose a result to preview the deal.")
+        self.sub_var.set("Select a result to see prices, history and listing actions.")
         self.photo.load("")
         self.meta_var.set("")
         self.used_var.set("-"); self.original_var.set("-"); self.latest_var.set("-"); self.new_listing_var.set("-"); self.savings_var.set("-")
@@ -643,6 +663,8 @@ class SelectionPanel(ttk.Frame):
 
     def set_vehicle(self, v: VehicleListing, b):
         self.vehicle = v; self.breakdown = b
+        if not self.preview_body.winfo_manager():
+            self.preview_body.pack(fill="x")
         self.app.ensure_price_reference(v, priority=0)
         b = score(v, self.app.last_search_filters or SearchFilters())
         self.breakdown = b
@@ -692,7 +714,7 @@ class SelectionPanel(ttk.Frame):
         self.details_btn.configure(state="normal")
         saved = v.id in getattr(self.app, "saved_ids", ())
         self.save_btn.configure(state="normal", text="Saved ✓" if saved else "Save")
-        self.compare_btn.configure(state="normal", text="Selected ✓" if v.id in self.app.compare_ids else "Compare")
+        self.compare_btn.configure(state="normal", text="In compare ✓" if v.id in self.app.compare_ids else "Add to compare")
         self.deal_btn.configure(state="normal" if listing_source_links(v) else "disabled")
         self.log_btn.configure(state="normal")
         pstate = self.app.price_reference_state(v)
@@ -767,6 +789,10 @@ class CarScoutApp(tk.Tk):
         self._filter_save_after_id = None
         self.selected_result_key: str | None = None
         self.find_filter_scroll_y = 0.0
+        self._more_filters_open = False
+        self._last_search_summary = ""
+        self._last_search_failed = False
+        self._rerank_on_find = False
         self.ready_state = True
         self._active_scroll_frame = None
         self._render_generation = 0
@@ -777,6 +803,12 @@ class CarScoutApp(tk.Tk):
         self._closing = False
         self.search_cancel = threading.Event()
         self._ui_events = queue.Queue()
+        self._browser_bridge = None
+        self._browser_events = queue.Queue(maxsize=1)
+        self._browser_generation = 0
+        self._browser_listing_url = None
+        self._browser_pairing_key = store.get_setting("marketplace_browser_pairing", "")
+        self._browser_status = tk.StringVar(value="Off. Browse manually or pair the browser connector.")
         self._catalog_sync_running = False
         self._catalog_auto_attempted = False
         self._catalog_cancel = threading.Event()
@@ -804,11 +836,22 @@ class CarScoutApp(tk.Tk):
         # thread, avoiding stalls/crashes from calling ``after`` across threads.
         self._poll_after_id = self.after(40, self._poll_ui_events)
         self.after(60, self._refresh_catalog_counts)
+        if self._browser_pairing_key:
+            self._start_browser_bridge(self._browser_pairing_key)
 
     def _poll_ui_events(self):
         # Bound work per tick so search batches never starve scroll/paint/close events.
         processed = 0
         try:
+            try:
+                generation, url = self._browser_events.get_nowait()
+            except queue.Empty:
+                pass
+            else:
+                if self._browser_bridge and generation == self._browser_generation:
+                    self._browser_listing_url = url
+                    if not self.nav_browser_notice.winfo_manager():
+                        self.nav_browser_notice.pack(side="right", padx=(0, 9))
             while processed < 24:
                 event = self._ui_events.get_nowait()
                 processed += 1
@@ -897,6 +940,9 @@ class CarScoutApp(tk.Tk):
         except Exception:
             pass
         self._closing = True
+        if self._browser_bridge:
+            self._browser_bridge.close()
+            self._browser_bridge = None
         self._update_cancel.set()
         self._catalog_cancel.set()
         self.search_cancel.set()
@@ -1345,8 +1391,18 @@ class CarScoutApp(tk.Tk):
         self.nav_find.pack(side="left")
         self.nav_saved = ttk.Button(self.top, text="Saved", style="Nav.TButton", command=self.show_saved)
         self.nav_saved.pack(side="left", padx=(4, 0))
+        self.nav_marketplace = ttk.Button(self.top, text="Facebook Marketplace", style="Nav.TButton",
+                                          command=self.open_marketplace)
+        self.nav_marketplace.pack(side="left", padx=(4, 0))
         self.nav_settings = ttk.Button(self.top, text="Settings", style="Nav.TButton", command=self.show_settings)
         self.nav_settings.pack(side="right")
+        self.nav_browser_notice = ttk.Frame(self.top, style="Top.TFrame")
+        self.nav_browser_listing = ttk.Button(self.nav_browser_notice, text="Review Facebook listing",
+                                               command=self._review_browser_listing)
+        self.nav_browser_listing.pack(side="left")
+        self.nav_browser_dismiss = ttk.Button(self.nav_browser_notice, text="Dismiss",
+                                              command=self._dismiss_browser_listing)
+        self.nav_browser_dismiss.pack(side="left", padx=(4, 0))
         self.body = ttk.Frame(self, style="Bg.TFrame")
         self.body.pack(fill="both", expand=True)
 
@@ -1512,18 +1568,41 @@ class CarScoutApp(tk.Tk):
         outer.columnconfigure(2, weight=0, minsize=320)
         outer.rowconfigure(1, weight=1)
 
-        # Search bar spans the result and preview columns. The page intentionally avoids
-        # a large hero header so more of the inventory is visible at once.
+        # Put the required field beside the primary action, not in the filter pane.
         topbar = ttk.Frame(outer, style="Bg.TFrame")
         topbar.grid(row=0, column=1, columnspan=2, sticky="ew", padx=(14, 0), pady=(0, 10))
-        topbar.columnconfigure(0, weight=1)
+        topbar.columnconfigure(0, weight=2, uniform="search")
+        topbar.columnconfigure(1, weight=1, uniform="search")
+        self.location_var = tk.StringVar()
+        self.max_price_var = tk.StringVar()
         self.query_var = tk.StringVar()
-        query = ttk.Entry(topbar, textvariable=self.query_var, font=("Segoe UI", 10))
-        query.grid(row=0, column=0, sticky="ew")
-        query.bind("<Return>", lambda _e: self.run_search())
-        self.search_button = ttk.Button(topbar, text="Search", style="Primary.TButton", command=self.run_search)
-        self.search_button.grid(row=0, column=1, padx=(8, 0))
-        ttk.Button(topbar, text="Import Listing URL", command=self.import_url).grid(row=0, column=2, padx=(8, 0))
+        ttk.Label(topbar, text="City and state (e.g. Las Vegas, NV)", style="Sub.TLabel").grid(
+            row=0, column=0, sticky="w", pady=(0, 3))
+        ttk.Label(topbar, text="Max price (optional)", style="Sub.TLabel").grid(
+            row=0, column=1, sticky="w", padx=(8, 0), pady=(0, 3))
+        self.location_entry = ttk.Entry(topbar, textvariable=self.location_var, font=("Segoe UI", 10))
+        self.location_entry.grid(row=1, column=0, sticky="ew")
+        max_price = ttk.Entry(topbar, textvariable=self.max_price_var)
+        max_price.grid(row=1, column=1, sticky="ew", padx=(8, 0))
+        self.search_button = ttk.Button(topbar, text="Search cars", style="Primary.TButton", command=self.run_search)
+        self.search_button.grid(row=1, column=2, padx=(9, 0), sticky="ew")
+
+        ttk.Label(topbar, text="Vehicle or keyword (optional)", style="Sub.TLabel").grid(
+            row=2, column=0, columnspan=2, sticky="w", pady=(7, 3))
+        query = ttk.Entry(topbar, textvariable=self.query_var)
+        query.grid(row=3, column=0, columnspan=2, sticky="ew")
+        for field in (self.location_entry, max_price, query):
+            field.bind("<Return>", lambda _e: self.run_search())
+        ttk.Button(topbar, text="Paste listing link", command=self.import_url).grid(
+            row=3, column=2, padx=(9, 0), sticky="ew")
+
+        self.search_feedback = tk.StringVar()
+        self.search_feedback_label = ttk.Label(topbar, textvariable=self.search_feedback,
+                                               style="Sub.TLabel", foreground=DANGER, wraplength=520)
+        self.search_feedback_label.grid(row=4, column=0, columnspan=3, sticky="w", pady=(4, 0))
+        self.search_feedback_label.grid_remove()
+        self.location_var.trace_add("write", self._clear_search_feedback)
+        self.max_price_var.trace_add("write", self._clear_search_feedback)
 
         # Left: compact, independently scrollable filters.
         sidebar = ScrollFrame(outer, surface=True, border=True)
@@ -1545,27 +1624,33 @@ class CarScoutApp(tk.Tk):
 
         status_card = ttk.Frame(center, style="Card.TFrame", padding=(12, 9))
         status_card.grid(row=0, column=0, sticky="ew", pady=(0, 8))
-        status_card.columnconfigure(2, weight=1)
+        status_card.columnconfigure(0, weight=1)
         self.result_count = ttk.Label(status_card, text="Ready", background=SURFACE, foreground=TEXT, font=("Segoe UI", 11, "bold"))
         self.result_count.grid(row=0, column=0, sticky="w")
-        self.search_status = ttk.Label(status_card, text="Click Search to scan live inventory", background=SURFACE, foreground=MUTED, font=("Segoe UI", 8))
-        self.search_status.grid(row=0, column=1, sticky="w", padx=(10, 14))
+        self.search_status = ttk.Label(status_card, text="Search dealership and local listings, or import a listing.",
+                                       background=SURFACE, foreground=MUTED, font=("Segoe UI", 8), wraplength=315)
+        self.search_status.grid(row=1, column=0, columnspan=6, sticky="ew", pady=(5, 0))
+        status_card.bind("<Configure>", lambda event: self.search_status.configure(
+            wraplength=max(130, event.width-26)), add="+")
         self.source_status_button = ttk.Button(status_card, text="Source status", command=self.show_source_status)
         self.source_status_button.grid(row=0, column=3, sticky="e", padx=(8, 0))
         ttk.Label(status_card, text="Rank by", background=SURFACE, foreground=MUTED, font=("Segoe UI", 8)).grid(row=0, column=4, sticky="e", padx=(12, 5))
-        self.rank_var = tk.StringVar(value="Best for you")
+        self.rank_var = tk.StringVar(value="Best overall")
         rank = block_combo_wheel(ttk.Combobox(status_card, textvariable=self.rank_var, state="readonly", width=15,
                             values=["Best for you", "Best overall", "Best value", "Most reliable", "Lowest cost", "Best MPG"]))
         rank.grid(row=0, column=5, sticky="e")
         rank.bind("<<ComboboxSelected>>", lambda _e: self.rerank_results())
+        self.rank_picker = rank
 
         source_card = ttk.Frame(center, style="Soft.TFrame", padding=(10, 7))
         source_card.grid(row=1, column=0, sticky="ew", pady=(0, 8))
         ttk.Label(source_card, text="Sources", background=SURFACE_ALT, foreground=TEXT, font=("Segoe UI", 8, "bold")).pack(side="left")
         self.source_summary_var = tk.StringVar(value="TrueCar • Cars.com • Autotrader • Local dealers")
-        ttk.Label(source_card, textvariable=self.source_summary_var, background=SURFACE_ALT, foreground=MUTED, font=("Segoe UI", 8), wraplength=760).pack(side="left", padx=(8, 0))
-
-        ttk.Label(source_card, textvariable=self.catalog_status_var, background=SURFACE_ALT, foreground=MUTED, font=("Segoe UI", 8), wraplength=480).pack(side="right", padx=(8, 0))
+        sources = ttk.Label(source_card, textvariable=self.source_summary_var, background=SURFACE_ALT,
+                            foreground=MUTED, font=("Segoe UI", 8), wraplength=310)
+        sources.pack(side="left", padx=(8, 0))
+        source_card.bind("<Configure>", lambda event: sources.configure(
+            wraplength=max(145, event.width-76)), add="+")
 
         self.results_table = ResultsTable(center, self)
         self.results_table.grid(row=2, column=0, sticky="nsew")
@@ -1590,16 +1675,28 @@ class CarScoutApp(tk.Tk):
         self._install_filter_autosave()
         if self.search_in_progress:
             self.search_button.configure(text="Stop", state="normal")
-            self.search_status.configure(text="Search continues in background • results and filters were preserved")
+            self.search_status.configure(text="Searching in the background. Results appear as sources respond.")
             self._update_source_summary(searching=True)
-        elif self.current_results:
-            self.search_status.configure(text="Search preserved • click Search only when you want to refresh")
+        elif not self.ready_state:
+            self.search_status.configure(text=self._last_search_summary or
+                                         "Search filters and results are preserved.")
             if self.last_source_statuses:
                 self._update_source_summary(statuses=self.last_source_statuses)
+        if self._rerank_on_find:
+            self._rerank_on_find = False
+            self.rerank_results()
         else:
-            self.ready_state = True
-            self.search_status.configure(text="Click Search to scan live inventory")
-        self.render_results()
+            self.render_results()
+
+    def _clear_search_feedback(self, *_args):
+        self.search_feedback.set("")
+        self.search_feedback_label.grid_remove()
+
+    def _show_search_feedback(self, text, field=None):
+        self.search_feedback.set(text)
+        self.search_feedback_label.grid()
+        if field is not None:
+            field.focus_set()
 
     def _build_filters(self, parent):
         top = ttk.Frame(parent, style="Top.TFrame")
@@ -1620,10 +1717,8 @@ class CarScoutApp(tk.Tk):
             ttk.Entry(c, textvariable=v).pack(fill="x")
             return v
 
-        section("Location & radius")
-        label("Location")
-        self.location_var = entry_var(str(store.get_setting("search_location", "")))
-        label("Search radius")
+        section("Distance")
+        label("Search radius (miles)")
         self.radius_var = tk.StringVar(value=str(store.get_setting("search_radius", "50")))
         radius = block_combo_wheel(ttk.Combobox(parent, textvariable=self.radius_var, state="readonly", values=["10", "25", "50", "100", "200", "500", "All"]))
         radius.pack(fill="x")
@@ -1639,6 +1734,18 @@ class CarScoutApp(tk.Tk):
         self.model_box=block_combo_wheel(ttk.Combobox(parent,textvariable=self.model_var,values=["Any"],state="readonly"))
         self.model_box.pack(fill="x")
         make_box.bind("<<ComboboxSelected>>",lambda _e:self._refresh_model_choices(reset=True))
+        section("Vehicle basics")
+        basics = ttk.Frame(parent, style="Top.TFrame"); basics.pack(fill="x")
+        basics.columnconfigure(0, weight=1); basics.columnconfigure(1, weight=1)
+        yearbox = ttk.Frame(basics, style="Top.TFrame"); yearbox.grid(row=0, column=0, sticky="ew", padx=(0, 4))
+        milebox = ttk.Frame(basics, style="Top.TFrame"); milebox.grid(row=0, column=1, sticky="ew", padx=(4, 0))
+        label("Min year", yearbox); self.min_year_var = entry_var("", yearbox)
+        label("Max miles", milebox); self.max_mileage_var = entry_var("", milebox)
+
+        self.more_filters_button = ttk.Button(parent, command=self._toggle_more_filters)
+        self.more_filters_button.pack(fill="x", pady=(12, 3))
+        self.more_filters = ttk.Frame(parent, style="Top.TFrame")
+        parent = self.more_filters
         self.option_vars={}
         for field,title,values in (
             ("vehicle_category","Category",CATEGORY_OPTIONS),
@@ -1650,23 +1757,9 @@ class CarScoutApp(tk.Tk):
             var=tk.StringVar(value="Any"); self.option_vars[field]=var
             block_combo_wheel(ttk.Combobox(parent,textvariable=var,values=values,state="readonly")).pack(fill="x")
 
-        section("Budget")
-        budget = ttk.Frame(parent, style="Top.TFrame"); budget.pack(fill="x")
-        budget.columnconfigure(0, weight=1); budget.columnconfigure(1, weight=1)
-        minbox = ttk.Frame(budget, style="Top.TFrame"); minbox.grid(row=0, column=0, sticky="ew", padx=(0, 4))
-        maxbox = ttk.Frame(budget, style="Top.TFrame"); maxbox.grid(row=0, column=1, sticky="ew", padx=(4, 0))
-        label("Min price", minbox); self.min_price_var = entry_var("", minbox)
-        label("Max price", maxbox); self.max_price_var = entry_var("", maxbox)
-
-        section("Vehicle basics")
-        basics = ttk.Frame(parent, style="Top.TFrame"); basics.pack(fill="x")
-        basics.columnconfigure(0, weight=1); basics.columnconfigure(1, weight=1)
-        yearbox = ttk.Frame(basics, style="Top.TFrame"); yearbox.grid(row=0, column=0, sticky="ew", padx=(0, 4))
-        milebox = ttk.Frame(basics, style="Top.TFrame"); milebox.grid(row=0, column=1, sticky="ew", padx=(4, 0))
-        label("Minimum year", yearbox); self.min_year_var = entry_var("", yearbox)
-        label("Max mileage", milebox); self.max_mileage_var = entry_var("", milebox)
-        label("Minimum combined MPG")
-        self.min_mpg_var = entry_var("")
+        section("Price and fuel economy")
+        label("Min price"); self.min_price_var = entry_var("")
+        label("Minimum combined MPG"); self.min_mpg_var = entry_var("")
 
         section("History")
         self.clean_title_var = tk.BooleanVar(value=False)
@@ -1685,11 +1778,31 @@ class CarScoutApp(tk.Tk):
         self.max_owners_var = tk.StringVar(value="Any")
         block_combo_wheel(ttk.Combobox(parent, textvariable=self.max_owners_var, state="readonly", values=["Any", "1", "2", "3", "4"])).pack(fill="x")
 
-        section("Preferences")
-        ttk.Label(parent, text="Optional brand preferences in Settings.", background=SURFACE, foreground=MUTED, font=("Segoe UI", 8), wraplength=215, justify="left").pack(anchor="w")
+        advanced = [(v, "Any") for v in self.option_vars.values()] + [
+            (self.min_price_var, ""), (self.min_mpg_var, ""), (self.max_acc_var, "Any"),
+            (self.max_owners_var, "Any"), (self.clean_title_var, False),
+            (self.no_structural_var, False), (self.allow_fleet_var, True),
+            (self.verified_history_var, False),
+        ]
+        self._advanced_filter_values = advanced
+        for var, _default in advanced:
+            var.trace_add("write", self._update_more_filters)
+        self._update_more_filters()
 
-        ttk.Separator(parent).pack(fill="x", pady=(14, 8))
-        ttk.Label(parent, text="Scroll for more filters ↓", background=SURFACE, foreground=MUTED, font=("Segoe UI", 8)).pack(anchor="center")
+    def _toggle_more_filters(self):
+        self._more_filters_open = not self._more_filters_open
+        self._update_more_filters()
+
+    def _update_more_filters(self, *_args):
+        count = sum((v.get().strip() if isinstance(v.get(), str) else v.get()) != default
+                    for v, default in self._advanced_filter_values)
+        label = "Fewer filters" if self._more_filters_open else "More filters"
+        self.more_filters_button.configure(text=f"{label} ({count} active)" if count else label)
+        if self._more_filters_open:
+            if not self.more_filters.winfo_manager():
+                self.more_filters.pack(fill="x", pady=(0, 7))
+        elif self.more_filters.winfo_manager():
+            self.more_filters.pack_forget()
 
     def _refresh_model_choices(self,reset=False):
         make=self.make_var.get()
@@ -1748,8 +1861,7 @@ class CarScoutApp(tk.Tk):
 
     def reset_filters(self):
         defaults = self._default_find_state()
-        # Clear means clear the persisted filters too, while keeping location/radius
-        # conveniences from the user's current defaults.
+        defaults.update(location=self.location_var.get(), radius=self.radius_var.get())
         self.find_state = defaults.copy()
         self._persist_find_state()
         self._restore_find_state()
@@ -1864,7 +1976,13 @@ class CarScoutApp(tk.Tk):
         return json.dumps(data, sort_keys=True, separators=(",", ":"))
 
     def rerank_results(self):
+        if self.active_page != "find":
+            self._rerank_on_find = True
+            return
         if not self.live_results and not self.imported:
+            self.current_results=[]
+            self._current_result_keys=set()
+            self.render_results()
             return
         try:
             f = self._filters()
@@ -1927,7 +2045,7 @@ class CarScoutApp(tk.Tk):
         # Compatibility helper. Opening or navigating the app never scans/scores a
         # potentially huge disk cache automatically.
         self.ready_state = True
-        self.search_status.configure(text="Ready • click Search to scan live inventory")
+        self.search_status.configure(text="Set your location and select Search cars.")
         self.render_results()
 
     @staticmethod
@@ -1959,7 +2077,7 @@ class CarScoutApp(tk.Tk):
         self._auto_price_budget = 0
         self.search_in_progress = False
         if hasattr(self, "search_button"):
-            self.search_button.configure(text="Search", state="normal")
+            self.search_button.configure(text="Search cars", state="normal")
         if hasattr(self, "search_status"):
             self.search_status.configure(text=f"Stopping search • {len(self.live_results)} listings found so far")
 
@@ -1969,13 +2087,17 @@ class CarScoutApp(tk.Tk):
             return
         try:
             f = self._filters()
-        except ValueError:
-            messagebox.showerror("Invalid filter", "One of the numeric filters contains an invalid value.")
+        except ValueError as exc:
+            reason = str(exc)
+            if reason not in {"Minimum price exceeds maximum price", "Invalid model year", "Invalid MPG"}:
+                reason = "Check your numeric filters. Use whole numbers for prices, mileage and year."
+            self._show_search_feedback(reason)
             return
         if not f.location:
-            messagebox.showerror("Location required", "Enter a city and state so CarScout knows which inventory area to search.")
+            self._show_search_feedback("Enter a city and state to search nearby listings.", self.location_entry)
             return
 
+        self._clear_search_feedback()
         self._capture_find_state()
         self._persist_find_state()
         self.last_search_filters = f
@@ -2016,7 +2138,7 @@ class CarScoutApp(tk.Tk):
         self.current_results = self._score_and_sort(self.live_results + self.imported, f) if self.live_results or self.imported else []
         self._current_result_keys = {self._vehicle_key(v) for v, _b in self.current_results}
         if cached:
-            self.search_status.configure(text=f"Showing {len(self.current_results)} cached matches • refreshing a bounded inventory window")
+            self.search_status.configure(text=f"Showing {len(self.current_results)} cached matches while we check for fresh listings.")
         else:
             self.search_status.configure(text="Searching live inventory…")
         self.render_results()
@@ -2062,7 +2184,7 @@ class CarScoutApp(tk.Tk):
         now = time.monotonic()
         if self.active_page == "find" and now - self._last_progress_ui >= 0.35:
             self._last_progress_ui = now
-            self.search_status.configure(text=f"Refreshing bounded inventory • {self._last_refresh_new_count} new candidates found")
+            self.search_status.configure(text=f"Searching • {self._last_refresh_new_count} new listings found")
             self._update_source_summary(searching=True)
 
     def _finish_live_search(self, token, f, live, errors, statuses, cancelled=False):
@@ -2072,7 +2194,7 @@ class CarScoutApp(tk.Tk):
         self.last_source_statuses = statuses
         if self.active_page == "find":
             self._update_source_summary(statuses=statuses)
-            self.search_button.configure(state="normal", text="Search")
+            self.search_button.configure(state="normal", text="Search cars")
 
         if live:
             by_key = {self._vehicle_key(v): v for v in self.live_results}
@@ -2092,25 +2214,18 @@ class CarScoutApp(tk.Tk):
 
         self.current_results = self._score_and_sort(self.live_results + self.imported, f)
         self._current_result_keys = {self._vehicle_key(v) for v, _b in self.current_results}
+        self._last_search_failed = bool(errors) and not any(x.get("ok") for x in statuses)
         if cancelled:
-            status = f"Search stopped • {len(self.current_results)} matching cars kept"
-        elif self.live_results:
-            source_counts = [f"{x.get('name')}: {x.get('count', 0)}" for x in statuses if x.get("ok") and x.get("count", 0)]
-            if len(self.current_results) >= ACTIVE_RESULT_LIMIT:
-                status = f"Search complete • showing best {ACTIVE_RESULT_LIMIT} active cars"
-            else:
-                status = f"Search complete • {len(self.current_results)} matching cars"
-            if self._last_refresh_new_count:
-                status += f" • {self._last_refresh_new_count} new candidates checked"
-            status += " • Search again to scan a fresh inventory window"
-            if source_counts:
-                status += " • " + " • ".join(source_counts)
+            status = f"Search stopped. Kept {len(self.current_results)} matching cars."
+        elif self.current_results:
+            status = f"{len(self.current_results)} matching cars."
             if errors:
-                status += f" • {len(errors)} source{'s' if len(errors) != 1 else ''} unavailable"
-        elif errors:
-            status = "Live source access failed — open Source status for details"
+                status += f" {len(errors)} source(s) unavailable."
+        elif self._last_search_failed:
+            status = "Could not reach the listing sources. Open Source status for details."
         else:
-            status = "No matching live listings returned by reachable sources"
+            status = "No cars match your search. Try a wider radius or fewer filters."
+        self._last_search_summary = status
         if self.active_page == "find":
             self.search_status.configure(text=status)
             self.render_results()
@@ -2124,25 +2239,23 @@ class CarScoutApp(tk.Tk):
         else:
             label = "Ready" if self.ready_state else "0 matching cars"
         self.result_count.configure(text=label)
+        self.rank_picker.configure(state="readonly" if count else "disabled")
         if count:
-            hint = "Double-click for details. From = base MSRP; ~ = approximate."
-            if self.search_in_progress:
-                hint = "Searching… From = base MSRP; ~ = approximate."
+            hint = "Select a car for details. - = unavailable; From = base price; ~ = estimate."
             self.results_table.set_hint(hint)
             self.results_table.set_rows(list(self.current_results), preferred_key=self.selected_result_key)
             self._schedule_price_references(searching=self.search_in_progress)
         else:
             self.results_table.clear()
-            failed = bool(self.last_source_statuses) and not any(x.get("ok") for x in self.last_source_statuses)
-            if self.ready_state:
-                hint = "Ready to search. Nothing runs in the background until you click Search."
-            elif self.search_in_progress:
-                hint = "Searching live inventory… results will appear as soon as a source returns them."
-            elif failed:
-                hint = "Inventory sources could not be reached. Open Source status for details."
+            if self.search_in_progress:
+                hint = "Searching nearby listings…"
+            elif self.ready_state:
+                hint = "New search\nEnter a city and state, then select Search cars."
+            elif self._last_search_failed:
+                hint = "Sources unavailable\nCheck Source status or try again."
             else:
-                hint = "No matching deals. Adjust filters or search again."
-            self.results_table.set_hint(hint)
+                hint = "No matching cars\nTry a wider radius or fewer filters."
+            self.results_table.set_hint(hint, empty=True)
         self._update_compare_bar()
 
     def show_source_status(self):
@@ -2185,9 +2298,156 @@ class CarScoutApp(tk.Tk):
         for name, url in urls:
             ttk.Button(outer, text=f"{name} ↗", command=lambda u=url: webbrowser.open(u)).pack(fill="x", pady=(0, 7))
 
-    def import_url(self):
-        url = simpledialog.askstring("Import listing", "Paste a public vehicle listing URL:", parent=self)
+    def _start_browser_bridge(self, key):
+        from app.browser_bridge import BrowserBridge
+        if self._browser_bridge:
+            return True
+        self._browser_generation += 1
+        generation = self._browser_generation
+
+        def deliver(url):
+            event = (generation, url)
+            try:
+                self._browser_events.put_nowait(event)
+            except queue.Full:
+                try:
+                    self._browser_events.get_nowait()
+                except queue.Empty:
+                    pass
+                self._browser_events.put_nowait(event)
+
+        try:
+            self._browser_bridge = BrowserBridge(key, deliver)
+        except (OSError, ValueError, TypeError):
+            self._browser_status.set("Couldn’t start auto-detect. Close any extra CarScout windows and retry.")
+            return False
+        self._browser_status.set("Ready on this computer. Connect the browser extension once.")
+        return True
+
+    def _review_browser_listing(self):
+        url = self._browser_listing_url
         if not url:
+            return
+        existing = getattr(self, "_marketplace_panel", None)
+        if existing is not None and existing.winfo_exists():
+            fields = existing._marketplace_fields
+            has_draft = any(field.get().strip() for k, field in fields.items() if k != "url")
+            has_draft = has_draft or bool(existing._marketplace_description.get("1.0", "end-1c").strip())
+            if has_draft and fields["url"].get() != url and not messagebox.askyesno(
+                    "Review another listing?", "Replace the current import form with the newly detected link?",
+                    parent=existing.winfo_toplevel()):
+                return
+        self.open_marketplace(("item", url))
+        self._dismiss_browser_listing()
+
+    def _dismiss_browser_listing(self):
+        self._browser_listing_url = None
+        self.nav_browser_notice.pack_forget()
+
+    def _save_browser_connector(self, parent):
+        path = filedialog.asksaveasfilename(parent=parent, title="Save CarScout Browser Connector",
+                                            defaultextension=".zip", initialfile="CarScout-Browser-Connector.zip",
+                                            filetypes=[("ZIP archive", "*.zip")])
+        if not path:
+            return
+        try:
+            save_connector_zip(Path(path))
+        except OSError as exc:
+            messagebox.showerror("Browser Connector", f"Could not save the connector: {exc}", parent=parent)
+            return
+        self._browser_status.set("Connector saved. Extract the ZIP, then load its folder in your browser's Extensions page.")
+
+    def _browser_setup(self):
+        import secrets
+        window = tk.Toplevel(self)
+        window.title("Marketplace auto-detect")
+        window.geometry("560x350")
+        window.minsize(520, 325)
+        window.transient(self)
+        window.configure(bg=BG)
+        card = ttk.Frame(window, style="Card.TFrame", padding=16)
+        card.pack(fill="both", expand=True, padx=12, pady=12)
+        ttk.Label(card, text="Marketplace auto-detect", style="Section.TLabel").pack(anchor="w")
+        ttk.Label(card, text="1. Save and extract the connector. Open chrome://extensions or edge://extensions, turn on Developer mode, and choose Load unpacked.",
+                  style="Sub.TLabel", wraplength=480, justify="left").pack(anchor="w", pady=(6, 4))
+        ttk.Button(card, text="Save Browser Connector ZIP…", command=lambda: self._save_browser_connector(window)).pack(
+            anchor="w", pady=(2, 8))
+        ttk.Label(card, text="2. Enable and copy the code below, then paste it into the extension and select Connect.",
+                  style="Sub.TLabel", wraplength=480, justify="left").pack(anchor="w", pady=(0, 4))
+        ttk.Label(card, text="Only an individual listing link is sent to this app. No page text, login or browsing history is read. Nothing is added until you confirm.",
+                  style="Sub.TLabel", wraplength=480, justify="left").pack(anchor="w", pady=(0, 8))
+        ttk.Label(card, textvariable=self._browser_status, style="Sub.TLabel",
+                  wraplength=480, justify="left").pack(anchor="w", pady=(0, 8))
+        buttons = ttk.Frame(card, style="Card.TFrame")
+        buttons.pack(fill="x")
+
+        def enable_or_copy():
+            key = self._browser_pairing_key or secrets.token_urlsafe(24)
+            if not self._start_browser_bridge(key):
+                return
+            self._browser_pairing_key = key
+            store.set_setting("marketplace_browser_pairing", key)
+            self.clipboard_clear()
+            self.clipboard_append(key)
+            self._browser_status.set("Pairing code copied. Paste it into the extension and select Connect.")
+            off.configure(state="normal")
+
+        def turn_off():
+            self._browser_generation += 1
+            if self._browser_bridge:
+                self._browser_bridge.close()
+                self._browser_bridge = None
+            self._browser_pairing_key = ""
+            store.set_setting("marketplace_browser_pairing", "")
+            self._dismiss_browser_listing()
+            self._browser_status.set("Off. Re-enable it to get a new pairing code.")
+            off.configure(state="disabled")
+
+        ttk.Button(buttons, text="Enable and copy pairing code", style="Primary.TButton",
+                   command=enable_or_copy).pack(side="left")
+        off = ttk.Button(buttons, text="Turn off", command=turn_off,
+                         state="normal" if self._browser_pairing_key else "disabled")
+        off.pack(side="left", padx=8)
+        ttk.Button(buttons, text="Close", command=window.destroy).pack(side="right")
+        window.bind("<Escape>", lambda _event: window.destroy())
+
+    def open_marketplace(self, routed=None):
+        from app.marketplace_import import mount, configure_route
+        if self.active_page!="find":
+            self.show_find()
+        existing = getattr(self, "_marketplace_panel", None)
+        if existing is not None and existing.winfo_exists():
+            panel = existing
+            panel.winfo_toplevel().lift()
+        else:
+            window = tk.Toplevel(self)
+            window.title("Import from Facebook Marketplace")
+            window.geometry("710x540")
+            window.minsize(570, 470)
+            window.transient(self)
+            window.configure(bg=BG)
+            window.bind("<Escape>", lambda _e: window.destroy())
+            toolbar = ttk.Frame(window, style="Card.TFrame", padding=(13, 9))
+            toolbar.pack(fill="x")
+            ttk.Label(toolbar, text="Paste works without setup.", style="Sub.TLabel").pack(side="left")
+            ttk.Button(toolbar, text="Set up browser auto-detect", command=self._browser_setup).pack(side="right")
+            content = ScrollFrame(window, surface=True)
+            content.pack(fill="both", expand=True)
+            content.inner.columnconfigure(0, weight=1)
+            panel = mount(content.inner, self, {"SURFACE": SURFACE, "TEXT": TEXT}, on_close=window.destroy)
+            self._marketplace_panel = panel
+        if routed is not None:
+            configure_route(panel,*routed)
+
+    def import_url(self):
+        from app.marketplace_links import route
+        url = simpledialog.askstring("Import a listing", "Paste the link to one vehicle listing:", parent=self)
+        if not url or not url.strip():
+            return
+        url=url.strip()
+        routed=route(url)
+        if routed is not None:
+            self.open_marketplace(routed)
             return
         popup = self._working("Importing listing", "Reading structured vehicle data…")
         def worker():
@@ -2201,8 +2461,11 @@ class CarScoutApp(tk.Tk):
     def _finish_import(self, popup, v):
         popup.destroy()
         self.imported = [x for x in self.imported if x.id != v.id] + [v]
-        self.run_search()
-        messagebox.showinfo("Imported", f"Imported {v.year} {v.make} {v.model}.\n\nMissing history stays Unknown until a source provides it.")
+        self.rerank_results()
+        if self.active_page == "find":
+            shown = self._vehicle_key(v) in self._current_result_keys
+            self.search_status.configure(text="Listing added." if shown else
+                                         "Listing imported, but your current filters hide it.")
 
     def _working(self, title, text):
         w = tk.Toplevel(self); w.title(title); w.geometry("360x130"); w.transient(self); w.grab_set(); w.configure(bg=SURFACE)
@@ -2781,6 +3044,11 @@ class CarScoutApp(tk.Tk):
         theme_box=block_combo_wheel(ttk.Combobox(appearance,textvariable=theme_var,values=("Light","Dark"),state="readonly",width=12))
         theme_box.pack(anchor="w",pady=(6,0))
         theme_box.bind("<<ComboboxSelected>>",lambda _e:self._change_theme(theme_var.get().lower()))
+
+        bridge_card = ttk.Frame(outer, style="Card.TFrame", padding=18); bridge_card.pack(fill="x", pady=(0, 12))
+        ttk.Label(bridge_card, text="Marketplace auto-detect", background=SURFACE, foreground=TEXT,
+                  font=("Segoe UI", 12, "bold")).pack(anchor="w")
+        ttk.Button(bridge_card, text="Browser connector settings", command=self._browser_setup).pack(anchor="w", pady=(6, 0))
 
         catalog_card = ttk.Frame(outer, style="Card.TFrame", padding=18); catalog_card.pack(fill="x", pady=(0, 12))
         ttk.Label(catalog_card, text="Vehicle pricing catalog", background=SURFACE, foreground=TEXT, font=("Segoe UI", 12, "bold")).pack(anchor="w")

@@ -99,6 +99,23 @@ if __name__ == "__main__":
         if len(PdfReader(buffer).pages)!=1:
             app._on_close()
             raise SystemExit("PDF parser smoke test failed")
+        from zipfile import ZipFile
+        from app.connector_export import CONNECTOR_FILES, connector_zip
+        with ZipFile(io.BytesIO(connector_zip())) as connector:
+            if set(connector.namelist()) != set(CONNECTOR_FILES) or connector.testzip() is not None:
+                app._on_close()
+                raise SystemExit("Bundled browser connector smoke test failed")
+        from app.marketplace_import import inspect_candidate, mount
+        from tkinter import ttk
+        from desktop_app import DARK
+        fixture=inspect_candidate("https://www.facebook.com/marketplace/item/123/","2020 Toyota Camry","Actual price $18000",500,50000,"Las Vegas","NV")
+        if fixture.vehicle is None or fixture.vehicle.price!=18000:
+            app._on_close()
+            raise SystemExit("Marketplace validator smoke test failed")
+        top=ttk.Frame(app)
+        panel=mount(top,app,DARK)
+        app.update_idletasks()
+        panel.destroy();top.destroy()
         app.after(1800, app._on_close)
     if len(sys.argv) in (3, 4) and sys.argv[1] == "--updated-marker":
         from app.updater import mark_ready

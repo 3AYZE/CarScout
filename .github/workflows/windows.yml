@@ -1,7 +1,7 @@
 name: Windows rolling EXE
 on:
   push:
-    branches: [codex/catalog-reliability-v024]
+    branches: [codex/catalog-reliability-v024, codex/marketplace-import-poc]
     paths-ignore:
       - "_internal/app/catalog_owned/*.csv"
       - "docs/**"
@@ -23,7 +23,11 @@ jobs:
           python-version: '3.12'
           architecture: x64
       - run: python -m pip install -r requirements.txt pytest "pyinstaller>=6.12,<7"
-      - run: python -m pytest -q
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: node --test tests/browser_connector.test.mjs
+      - run: python scripts/run_regression.py
       - name: Embed build identity
         shell: pwsh
         run: |
@@ -32,7 +36,7 @@ jobs:
       - name: Build portable executable
         shell: pwsh
         run: |
-          python -m PyInstaller --noconfirm --clean --onefile --windowed --name CarScout --paths _internal --add-data "_internal/app/catalog_seed;app/catalog_seed" --add-data "_internal/app/catalog_owned;app/catalog_owned" --collect-all pydantic `
+          python -m PyInstaller --noconfirm --clean --onefile --windowed --name CarScout --paths _internal --add-data "_internal/app/catalog_seed;app/catalog_seed" --add-data "_internal/app/catalog_owned;app/catalog_owned" --add-data "browser-connector;browser-connector" --collect-all pydantic `
             --exclude-module tkinter.test --exclude-module pydoc --exclude-module doctest `
             --exclude-module pytest --exclude-module numpy --exclude-module matplotlib `
             --exclude-module scipy --exclude-module pandas CarScoutFree.pyw
@@ -102,8 +106,13 @@ jobs:
             dist/CarScout.exe
             dist/update.json
           retention-days: 90
+      - uses: actions/upload-artifact@v4
+        with:
+          name: CarScout-Browser-Connector
+          path: browser-connector/
+          if-no-files-found: error
+          retention-days: 90
       - name: Publish to permanent rolling download
-        continue-on-error: true
         if: github.ref == 'refs/heads/codex/catalog-reliability-v024'
         shell: pwsh
         env:
@@ -127,7 +136,7 @@ jobs:
           else {
             # A published release, not a prerelease, is the one GitHub shows on the repository page.
             '{"prerelease":false,"make_latest":"true"}' | gh api --method PATCH "repos/$env:GITHUB_REPOSITORY/releases/tags/rolling" --input - | Out-Null
-            if ($LASTEXITCODE -ne 0) { Write-Host "Could not mark the rolling release as the latest published download." }
+            if ($LASTEXITCODE -ne 0) { throw "Could not mark the rolling release as the latest published download." }
           }
           gh release upload rolling dist/CarScout.exe --repo $env:GITHUB_REPOSITORY --clobber
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }

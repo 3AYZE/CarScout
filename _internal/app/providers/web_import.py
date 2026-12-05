@@ -213,6 +213,9 @@ def parse_listing_html(url: str, html: str, source_name: str | None = None) -> V
 
 
 def import_listing(url: str) -> VehicleListing:
+    from ..marketplace_links import route
+    if route(url) is not None:
+        raise ValueError("Facebook Marketplace: use the built-in Marketplace importer. Category pages cannot be imported as vehicles.")
     fetcher = HybridFetcher(UA, timeout=8, profile_name="import")
     result = fetcher.fetch(url, allow_browser=True)
     return parse_listing_html(url, result.html)

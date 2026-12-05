@@ -1,0 +1,18 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<title>Marketplace Link Assist</title>
+<style>
+  :root { color-scheme: light dark; } body { width: 288px; margin: 15px; font: 14px system-ui; }
+  h1 { font-size: 15px; margin: 0 0 8px; } p { line-height: 1.4; } input { width: 100%; box-sizing: border-box; margin: 5px 0 9px; }
+</style>
+<h1>Marketplace Link Assist</h1>
+<p>CarScout receives only the link to an individual Facebook Marketplace listing you open. It never reads the page or imports automatically.</p>
+<label for="code">CarScout pairing code</label>
+<input id="code" type="password" autocomplete="off" spellcheck="false" placeholder="Get this from CarScout">
+<button id="connect">Connect</button>
+<button id="disconnect" hidden>Disconnect</button>
+<button id="sendCurrent" hidden>Send current listing</button>
+<p id="status" role="status"></p>
+<script type="module" src="popup.js"></script>
+</html>

@@ -1,5 +1,6 @@
 from __future__ import annotations
 from datetime import date
+from math import ceil
 from .evidence import fresh, new_price_fresh
 from .bulk_catalog import current_year_valid
 from .vehicle_identity import reference_variant_compatible
@@ -95,7 +96,16 @@ def required_used_discount(v: VehicleListing) -> float:
         if miles<=hi:
             discount=a+(b-a)*(miles-lo)/(hi-lo)
             break
-    return min(.50,discount+min(max(0,CURRENT_YEAR-v.year)*.015,.06))
+    distance_floor = min(.50, discount + min(max(0, CURRENT_YEAR - v.year) * .015, .06))
+    return max(.15, distance_floor) if is_recent_model(v) else distance_floor
+
+def is_recent_model(v: VehicleListing) -> bool:
+    return CURRENT_YEAR - 1 <= v.year <= CURRENT_YEAR + 1
+
+def required_used_savings(v: VehicleListing, new_reference: int) -> int:
+    # A low-odometer used car still needs to clear both the dollar and percentage
+    # floors. Keep the existing age/mileage curve for older and more driven cars.
+    return max(3_000 if is_recent_model(v) else 0, ceil(new_reference * required_used_discount(v)))
 
 def comparable_reference(v):
     if (v.latest_model_match not in {"exact","close"} or not current_year_valid(v.latest_model_year,v.year)
@@ -117,22 +127,22 @@ def deal_value_label(v,b):
         # Never rate an unidentified trim, base-only price or unsupported value.
         original=v.original_msrp
         if original and original>0 and v.original_msrp_confidence in {"verified","close"}:
-            margin=(original-effective)/original-required_used_discount(v)
+            margin=(original-effective-required_used_savings(v, original))/original
             return "Est. Good" if margin>=.10 else "Est. Fair" if margin>=0 else "Est. Poor"
         return "Unverified"
     if reference and conf=="verified":
-        margin=(reference-effective)/reference-required_used_discount(v)
+        margin=(reference-effective-required_used_savings(v, reference))/reference
         if margin>=.12 and (not market or effective<=market*.95): return "Excellent"
         if margin>=.04: return "Good"
     if market and effective<=market*.90: return "Good"
-    if reference and conf=="close" and (reference-effective)/reference>=required_used_discount(v)+.08:
+    if reference and conf=="close" and (reference-effective-required_used_savings(v, reference))/reference>=.08:
         return "Good"
     return "Fair"
 
 def poor_deal_reason(v: VehicleListing) -> str | None:
     """Search exclusion, not a claim of a verified new-car dealer offer.
 
-    A configuration-matched MSRP must provide a meaningful discount. A model
+    A configuration-matched new asking price or MSRP must provide a meaningful discount. A model
     starting price alone is deliberately more conservative: only hide a near-new
     asking price for an unidentified trim with substantial mileage, not a known
     premium trim. Missing or stale evidence never becomes a zero-dollar price.
@@ -145,9 +155,13 @@ def poor_deal_reason(v: VehicleListing) -> str | None:
         current = current_year_valid(v.latest_model_year,v.year) and reference_variant_compatible(v.make,v.model,v.trim,v.latest_model_trim)
         new,_ = comparable_reference(v)
         if new and new > 0:
-            required = required_used_discount(v)
-            if (new - effective) / new < required:
-                return "Insufficient discount versus comparable new price"
+            required = required_used_savings(v, new)
+            if new - effective < required:
+                return f"Used price saves less than ${required:,} versus the comparable new price/MSRP"
+        elif (is_recent_model(v) and v.trim.strip() and v.original_msrp is not None
+              and v.original_msrp > 0 and v.original_msrp_confidence == "verified"
+              and v.original_msrp - effective < required_used_savings(v, v.original_msrp)):
+            return "Recent used price is too close to verified original trim MSRP"
         elif (current and v.latest_model_match in {"approximate", "close"}
               and v.latest_new_price_confidence == "model_base" and v.latest_new_price
               and v.latest_new_price > 0 and not v.trim.strip() and v.mileage >= 20000):
@@ -213,7 +227,7 @@ def score(v: VehicleListing, f: SearchFilters) -> ScoreBreakdown:
     if new_reference and new_reference > 0:
         savings_ratio = (new_reference - v.price - repair_totals(v)[1]) / new_reference
         age = max(0, CURRENT_YEAR - v.year)
-        required_discount = required_used_discount(v)
+        required_discount = required_used_savings(v, new_reference) / new_reference
         ref_conf = new_reference_confidence
         # A model-base price is conservative evidence. It may prove that a used car is
         # absurdly close to new, but it should not award a strong-value bonus because the
