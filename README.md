@@ -30,6 +30,6 @@ Windows and Linux tests run in GitHub Actions. The Windows release workflow buil
 
 ## Notes
 
-Listing availability, seller claims and MSRP references require verification. Catalog data and saved settings are kept separately from the executable in `%LOCALAPPDATA%\CarScoutFree`. Updates verify the executable checksum and preserve saved data. The EXE is unsigned. Private repository access is required for downloads and updates while the repository remains private.
+Listing availability, seller claims and MSRP references require verification. Catalog data and saved settings are kept separately from the executable in `%LOCALAPPDATA%\CarScoutFree`. Updates verify the executable checksum and preserve saved data. The EXE is unsigned.
 
 [Getting started](docs/first-run.md) · [Marketplace](docs/marketplace-import.md) · [Data sources](_internal/DATA_SOURCES.txt)
