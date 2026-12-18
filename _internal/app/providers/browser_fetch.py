@@ -18,6 +18,8 @@ CHALLENGE_MARKERS = (
     "enable javascript and cookies to continue",
     "px-captcha",
     "press and hold to confirm",
+    "bots use duckduckgo too",
+    "select all squares containing a duck",
 )
 
 

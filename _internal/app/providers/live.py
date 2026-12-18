@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import base64
 import queue
 import hashlib
 import re
@@ -567,7 +568,9 @@ class AutoTraderProvider(ListingProvider):
         self.page_limit = max(1, int(page_limit))
 
     def _fetch(self, url: str) -> str:
-        result = self.fetcher.fetch(url, expected_markers=("/cars-for-sale/inventory/", "Matches", "mi"))
+        # Require real inventory links so an HTTP 200 "page unavailable" shell is
+        # reported as unavailable instead of a reachable source with zero results.
+        result = self.fetcher.fetch(url, expected_markers=("/cars-for-sale/inventory/",))
         self.last_fetch_modes.add(result.mode)
         return result.html
 
@@ -697,6 +700,7 @@ class WebDiscoveryProvider(ListingProvider):
         self.detail_workers = detail_workers
         self.fetcher = HybridFetcher(UA, timeout=timeout, profile_name="discovery")
         self.last_fetch_modes: set[str] = set()
+        self._last_discovery_error = ""
 
     @staticmethod
     def _unwrap(href: str) -> str:
@@ -709,6 +713,17 @@ class WebDiscoveryProvider(ListingProvider):
             q = parse_qs(p.query)
             if q.get("uddg"):
                 return unquote(q["uddg"][0])
+        if "bing.com" in p.netloc and p.path.startswith("/ck/"):
+            # Bing wraps result links in bing.com/ck/a?...&u=a1<base64url target>.
+            target = (parse_qs(p.query).get("u") or [""])[0]
+            if target.startswith("a1"):
+                encoded = target[2:]
+                try:
+                    decoded = base64.urlsafe_b64decode(encoded + "=" * (-len(encoded) % 4)).decode("utf-8")
+                except (ValueError, UnicodeError):
+                    decoded = ""
+                if decoded.startswith(("http://", "https://")):
+                    return decoded
         return href
 
     @staticmethod
@@ -747,6 +762,8 @@ class WebDiscoveryProvider(ListingProvider):
         q = self._query(f)
         urls: list[str] = []
         seen: set[str] = set()
+        reachable = False
+        self._last_discovery_error = ""
         # One result page per engine is intentionally enough here; this is a fallback,
         # not the primary inventory crawler. Marketplace adapters do the full pagination.
         for endpoint, params, selector in (
@@ -757,6 +774,7 @@ class WebDiscoveryProvider(ListingProvider):
                 url = endpoint + "?" + urlencode(params)
                 res = self.fetcher.fetch(url)
                 self.last_fetch_modes.add(res.mode)
+                reachable = True
                 soup = BeautifulSoup(res.html, "html.parser")
                 for a in soup.select(selector)[:self.MAX_LINKS_PER_ENGINE]:
                     u = self._unwrap(a.get("href", ""))
@@ -768,8 +786,13 @@ class WebDiscoveryProvider(ListingProvider):
                             break
                 if urls:
                     break
-            except Exception:
+            except Exception as exc:
+                self._last_discovery_error = str(exc)
                 continue
+        if not reachable and not urls:
+            # Report an unreachable fallback instead of posing as a reachable source
+            # with zero results; this keeps the all-sources-failed message accurate.
+            raise RuntimeError("search engines unavailable: " + (self._last_discovery_error or "no response"))
         return urls[:self.MAX_CANDIDATES]
 
     def search(self, filters: SearchFilters, on_batch=None, cancel_event=None) -> list[VehicleListing]:
