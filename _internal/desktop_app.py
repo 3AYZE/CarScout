@@ -810,6 +810,8 @@ class CarScoutApp(tk.Tk):
         self._browser_listing_text = ""
         self._browser_pairing_key = store.get_setting("marketplace_browser_pairing", "")
         self._browser_status = tk.StringVar(value="Off. Browse manually or pair the browser connector.")
+        self._browser_last_received_var = tk.StringVar(value="None yet")
+        self._browser_last_result_var = tk.StringVar(value="No listing received yet.")
         self._catalog_sync_running = False
         self._catalog_auto_attempted = False
         self._catalog_cancel = threading.Event()
@@ -852,7 +854,14 @@ class CarScoutApp(tk.Tk):
                 if self._browser_bridge and generation == self._browser_generation:
                     self._browser_listing_url = url
                     self._browser_listing_text = text
+                    self._browser_last_received_var.set(url + " at " + time.strftime("%H:%M:%S"))
                     details = self._browser_listing_details()
+                    if details:
+                        self._browser_last_result_var.set("Details read; import form opened.")
+                    elif text.strip():
+                        self._browser_last_result_var.set("Listing link received, but details were not readable.")
+                    else:
+                        self._browser_last_result_var.set("Listing link received without details.")
                     existing = getattr(self, "_marketplace_panel", None)
                     form_open = existing is not None and existing.winfo_exists()
                     has_draft = same_listing = False
@@ -2398,29 +2407,52 @@ class CarScoutApp(tk.Tk):
         import secrets
         window = tk.Toplevel(self)
         window.title("Marketplace auto-detect")
-        window.geometry("560x350")
-        window.minsize(520, 325)
+        window.geometry("620x470")
+        window.minsize(560, 400)
         window.transient(self)
         window.configure(bg=BG)
         card = ttk.Frame(window, style="Card.TFrame", padding=16)
         card.pack(fill="both", expand=True, padx=12, pady=12)
         ttk.Label(card, text="Marketplace auto-detect", style="Section.TLabel").pack(anchor="w")
+
+        status_frame = ttk.Frame(card, style="Card.TFrame")
+        status_frame.pack(fill="x", pady=(8, 10))
+        ttk.Label(status_frame, text="Status", style="Sub.TLabel").pack(anchor="w")
+        ttk.Label(status_frame, textvariable=self._browser_status, style="Sub.TLabel",
+                  wraplength=560, justify="left").pack(anchor="w")
+
+        paired_var = tk.StringVar(value="Yes" if self._browser_pairing_key else "No")
+        running_var = tk.StringVar(value="Yes" if self._browser_bridge is not None else "No")
+        diag = ttk.Frame(card, style="Card.TFrame")
+        diag.pack(fill="x", pady=(0, 10))
+        ttk.Label(diag, text="Diagnostics", style="Sub.TLabel").pack(anchor="w")
+        for label, variable in (
+            ("Pairing code saved", paired_var),
+            ("Receiver running", running_var),
+            ("Last listing received", self._browser_last_received_var),
+            ("Last result", self._browser_last_result_var),
+        ):
+            row = ttk.Frame(diag, style="Card.TFrame")
+            row.pack(fill="x", pady=1)
+            ttk.Label(row, text=label + ":", style="Sub.TLabel", width=22).pack(side="left")
+            ttk.Label(row, textvariable=variable, style="Sub.TLabel", wraplength=360, justify="left").pack(side="left")
+
         ttk.Label(card, text="1. Save and extract the connector. Open chrome://extensions or edge://extensions, turn on Developer mode, and choose Load unpacked.",
-                  style="Sub.TLabel", wraplength=480, justify="left").pack(anchor="w", pady=(6, 4))
+                  style="Sub.TLabel", wraplength=560, justify="left").pack(anchor="w", pady=(4, 4))
         ttk.Button(card, text="Save Browser Connector ZIP…", command=lambda: self._save_browser_connector(window)).pack(
             anchor="w", pady=(2, 8))
         ttk.Label(card, text="2. Enable and copy the code below, then paste it into the extension and select Connect.",
-                  style="Sub.TLabel", wraplength=480, justify="left").pack(anchor="w", pady=(0, 4))
+                  style="Sub.TLabel", wraplength=560, justify="left").pack(anchor="w", pady=(0, 4))
         ttk.Label(card, text="Only an individual listing link and its visible details (title, price, mileage, location, description) are sent to this app. No login, cookies or browsing history is read. Nothing is added until you confirm.",
-                  style="Sub.TLabel", wraplength=480, justify="left").pack(anchor="w", pady=(0, 8))
-        ttk.Label(card, textvariable=self._browser_status, style="Sub.TLabel",
-                  wraplength=480, justify="left").pack(anchor="w", pady=(0, 8))
+                  style="Sub.TLabel", wraplength=560, justify="left").pack(anchor="w", pady=(0, 8))
         buttons = ttk.Frame(card, style="Card.TFrame")
         buttons.pack(fill="x")
 
         def enable_or_copy():
             key = self._browser_pairing_key or secrets.token_urlsafe(24)
             if not self._start_browser_bridge(key):
+                self._browser_status.set("Could not start the receiver. Close any extra CarScout windows and retry.")
+                running_var.set("No")
                 return
             self._browser_pairing_key = key
             store.set_setting("marketplace_browser_pairing", key)
@@ -2428,6 +2460,24 @@ class CarScoutApp(tk.Tk):
             self.clipboard_append(key)
             self._browser_status.set("Pairing code copied. Paste it into the extension and select Connect.")
             off.configure(state="normal")
+            paired_var.set("Yes")
+            running_var.set("Yes")
+
+        def copy_code():
+            if not self._browser_pairing_key:
+                self._browser_status.set("No pairing code is saved yet. Select Enable and copy pairing code first.")
+                return
+            self.clipboard_clear()
+            self.clipboard_append(self._browser_pairing_key)
+            self._browser_status.set("Pairing code copied. Paste it into the extension and select Connect.")
+
+        def test_connection():
+            if self._browser_bridge is None:
+                self._browser_status.set("Receiver is not running. Select Enable and copy pairing code, then paste the code into the extension.")
+                running_var.set("No")
+            else:
+                self._browser_status.set("Receiver is running. Open one individual Facebook Marketplace listing in the paired browser to test it.")
+                running_var.set("Yes")
 
         def turn_off():
             self._browser_generation += 1
@@ -2439,14 +2489,23 @@ class CarScoutApp(tk.Tk):
             self._dismiss_browser_listing()
             self._browser_status.set("Off. Re-enable it to get a new pairing code.")
             off.configure(state="disabled")
+            paired_var.set("No")
+            running_var.set("No")
+            self._browser_last_received_var.set("None yet")
+            self._browser_last_result_var.set("No listing received yet.")
 
         ttk.Button(buttons, text="Enable and copy pairing code", style="Primary.TButton",
                    command=enable_or_copy).pack(side="left")
         off = ttk.Button(buttons, text="Turn off", command=turn_off,
                          state="normal" if self._browser_pairing_key else "disabled")
         off.pack(side="left", padx=8)
+        ttk.Button(buttons, text="Copy code", command=copy_code).pack(side="left")
+        ttk.Button(buttons, text="Test", command=test_connection).pack(side="left", padx=8)
         ttk.Button(buttons, text="Close", command=window.destroy).pack(side="right")
+        ttk.Label(card, text="Troubleshooting: if nothing is received, check that the extension is loaded, the code matches, and CarScout is running. If details are missing, open one individual listing and wait a few seconds. If the receiver will not start, close extra CarScout windows and retry.",
+                  style="Sub.TLabel", wraplength=560, justify="left").pack(anchor="w", pady=(10, 0))
         window.bind("<Escape>", lambda _event: window.destroy())
+        return
 
     def open_marketplace(self, routed=None, details=None):
         from app.marketplace_import import mount, configure_route, fill_details
