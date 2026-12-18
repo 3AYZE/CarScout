@@ -1044,3 +1044,108 @@ def test_first_run_find_flow_windows(catalog, monkeypatch):
         app._marketplace_panel.winfo_toplevel().destroy()
     finally:
         app._on_close()
+
+
+def test_browser_listing_draft_protection_windows(catalog, monkeypatch):
+    import sys
+    if sys.platform != "win32":
+        pytest.skip("Windows GUI validation")
+    import desktop_app
+    from desktop_app import CarScoutApp
+
+    app = CarScoutApp()
+    try:
+        monkeypatch.setattr(app, "ensure_price_reference", lambda *a, **k: None)
+        monkeypatch.setattr(app, "_schedule_price_references", lambda *a, **k: None)
+        from app import browser_bridge
+
+        class FakeBridge:
+            def __init__(self, key, callback):
+                self.callback = callback
+
+            def close(self):
+                pass
+
+        monkeypatch.setattr(browser_bridge, "BrowserBridge", FakeBridge)
+        assert app._start_browser_bridge("a" * 32)
+
+        app.open_marketplace()
+        app.update_idletasks()
+        panel = app._marketplace_panel
+        fields = panel._marketplace_fields
+
+        url = "https://www.facebook.com/marketplace/item/100/"
+        text = (
+            "2020 Toyota Camry\nUS$ 18,000\n4 weeks ago · Las Vegas, NV\n"
+            "Driven 50,000 miles\nSeller's description\nActual price $18k. Clean title."
+        )
+        other_url = "https://www.facebook.com/marketplace/item/200/"
+        other_text = text.replace("Toyota Camry", "Honda Accord").replace("100", "200")
+
+        # A detected listing with readable details opens and fills the form.
+        app._browser_bridge.callback(url, text)
+        app.after_cancel(app._poll_after_id)
+        app._poll_ui_events()
+        assert fields["url"].get() == url
+        assert fields["title"].get() == "2020 Toyota Camry"
+        assert fields["price"].get() == "18000"
+        assert fields["miles"].get() == "50000"
+        assert (fields["city"].get(), fields["state"].get()) == ("Las Vegas", "NV")
+        assert panel._marketplace_description.get("1.0", "end-1c") == "Actual price $18k. Clean title."
+        assert not app.nav_browser_notice.winfo_manager()
+
+        # Make the form an unsaved draft for the first listing.
+        fields["title"].delete(0, "end")
+        fields["title"].insert(0, "Draft car")
+        panel._marketplace_description.delete("1.0", "end")
+        panel._marketplace_description.insert("1.0", "Draft note")
+        assert any(field.get().strip() for k, field in fields.items() if k != "url")
+        assert panel._marketplace_description.get("1.0", "end-1c").strip()
+
+        # A different detected listing does not replace the unsaved draft.
+        app._browser_bridge.callback(other_url, other_text)
+        app.after_cancel(app._poll_after_id)
+        app._poll_ui_events()
+        assert fields["url"].get() == url
+        assert fields["title"].get() == "Draft car"
+        assert panel._marketplace_description.get("1.0", "end-1c") == "Draft note"
+        assert app.nav_browser_notice.winfo_manager() == "pack"
+
+        # Re-detecting the same listing dismisses the notice and keeps the draft.
+        app._browser_bridge.callback(url, text)
+        app.after_cancel(app._poll_after_id)
+        app._poll_ui_events()
+        assert not app.nav_browser_notice.winfo_manager()
+        assert fields["url"].get() == url
+        assert fields["title"].get() == "Draft car"
+
+        # The manual Review action asks before replacing a different draft.
+        app._browser_listing_url = other_url
+        app._browser_listing_text = other_text
+        monkeypatch.setattr(desktop_app.messagebox, "askyesno", lambda *a, **k: False)
+        app._review_browser_listing()
+        assert fields["url"].get() == url
+        assert fields["title"].get() == "Draft car"
+        assert app._browser_listing_url == other_url
+
+        monkeypatch.setattr(desktop_app.messagebox, "askyesno", lambda *a, **k: True)
+        app._review_browser_listing()
+        assert fields["url"].get() == other_url
+        assert fields["title"].get() == "2020 Honda Accord"
+        assert app._browser_listing_url is None
+        assert not app.nav_browser_notice.winfo_manager()
+
+        # Dismiss leaves the draft and imported list unchanged.
+        app._browser_listing_url = "https://www.facebook.com/marketplace/item/300/"
+        app._browser_listing_text = ""
+        app._browser_bridge.callback(app._browser_listing_url, "")
+        app.after_cancel(app._poll_after_id)
+        app._poll_ui_events()
+        assert app.nav_browser_notice.winfo_manager() == "pack"
+        before_imported = list(app.imported)
+        app.nav_browser_dismiss.invoke()
+        assert not app.nav_browser_notice.winfo_manager()
+        assert fields["url"].get() == other_url
+        assert app.imported == before_imported
+    finally:
+        app._on_close()
