@@ -807,6 +807,7 @@ class CarScoutApp(tk.Tk):
         self._browser_events = queue.Queue(maxsize=1)
         self._browser_generation = 0
         self._browser_listing_url = None
+        self._browser_listing_text = ""
         self._browser_pairing_key = store.get_setting("marketplace_browser_pairing", "")
         self._browser_status = tk.StringVar(value="Off. Browse manually or pair the browser connector.")
         self._catalog_sync_running = False
@@ -844,13 +845,28 @@ class CarScoutApp(tk.Tk):
         processed = 0
         try:
             try:
-                generation, url = self._browser_events.get_nowait()
+                generation, url, text = self._browser_events.get_nowait()
             except queue.Empty:
                 pass
             else:
                 if self._browser_bridge and generation == self._browser_generation:
                     self._browser_listing_url = url
-                    if not self.nav_browser_notice.winfo_manager():
+                    self._browser_listing_text = text
+                    details = self._browser_listing_details()
+                    existing = getattr(self, "_marketplace_panel", None)
+                    form_open = existing is not None and existing.winfo_exists()
+                    has_draft = same_listing = False
+                    if form_open:
+                        fields = existing._marketplace_fields
+                        has_draft = any(field.get().strip() for k, field in fields.items() if k != "url")
+                        has_draft = has_draft or bool(existing._marketplace_description.get("1.0", "end-1c").strip())
+                        same_listing = fields["url"].get().strip() == url
+                    if details and (not form_open or not has_draft):
+                        self.open_marketplace(("item", url), details)
+                        self._dismiss_browser_listing()
+                    elif details and same_listing:
+                        self._dismiss_browser_listing()
+                    elif not self.nav_browser_notice.winfo_manager():
                         self.nav_browser_notice.pack(side="right", padx=(0, 9))
             while processed < 24:
                 event = self._ui_events.get_nowait()
@@ -2214,7 +2230,10 @@ class CarScoutApp(tk.Tk):
 
         self.current_results = self._score_and_sort(self.live_results + self.imported, f)
         self._current_result_keys = {self._vehicle_key(v) for v, _b in self.current_results}
-        self._last_search_failed = bool(errors) and not any(x.get("ok") for x in statuses)
+        # "Local dealers" can be reachable with zero listings while every car marketplace
+        # is blocked; that must read as unavailable sources, not as filters hiding cars.
+        primary = [x for x in statuses if x.get("name") in {"TrueCar", "Cars.com", "Autotrader"}] or statuses
+        self._last_search_failed = bool(errors) and not any(x.get("ok") for x in primary)
         if cancelled:
             status = f"Search stopped. Kept {len(self.current_results)} matching cars."
         elif self.current_results:
@@ -2263,8 +2282,10 @@ class CarScoutApp(tk.Tk):
         if not statuses:
             messagebox.showinfo("Source status", "Run a search first. CarScout will show each inventory source and whether it returned listings.")
             return
-        w = tk.Toplevel(self); w.title("Inventory source status"); w.geometry("680x380"); w.transient(self); w.configure(bg=BG)
-        outer = ttk.Frame(w, style="Bg.TFrame", padding=18); outer.pack(fill="both", expand=True)
+        w = tk.Toplevel(self); w.title("Inventory source status"); w.geometry("700x620"); w.minsize(600, 420); w.transient(self); w.configure(bg=BG)
+        scroll = ScrollFrame(w)
+        scroll.pack(fill="both", expand=True)
+        outer = ttk.Frame(scroll.inner, style="Bg.TFrame", padding=18); outer.pack(fill="both", expand=True)
         ttk.Label(outer, text="Inventory source status", style="Section.TLabel").pack(anchor="w")
         ttk.Label(outer, text="Sources are independent. One blocked marketplace should not stop the others.", style="Sub.TLabel").pack(anchor="w", pady=(3, 12))
         for st in sorted(statuses, key=lambda x: x.get("name", "")):
@@ -2305,8 +2326,8 @@ class CarScoutApp(tk.Tk):
         self._browser_generation += 1
         generation = self._browser_generation
 
-        def deliver(url):
-            event = (generation, url)
+        def deliver(url, text=""):
+            event = (generation, url, text)
             try:
                 self._browser_events.put_nowait(event)
             except queue.Full:
@@ -2318,7 +2339,13 @@ class CarScoutApp(tk.Tk):
 
         try:
             self._browser_bridge = BrowserBridge(key, deliver)
-        except (OSError, ValueError, TypeError):
+        except ValueError:
+            # A malformed saved key can never pair; clear it so a new code can be made.
+            self._browser_pairing_key = ""
+            store.set_setting("marketplace_browser_pairing", "")
+            self._browser_status.set("Saved pairing code was invalid. Select Enable and copy pairing code to make a new one.")
+            return False
+        except (OSError, TypeError):
             self._browser_status.set("Couldn’t start auto-detect. Close any extra CarScout windows and retry.")
             return False
         self._browser_status.set("Ready on this computer. Connect the browser extension once.")
@@ -2337,11 +2364,21 @@ class CarScoutApp(tk.Tk):
                     "Review another listing?", "Replace the current import form with the newly detected link?",
                     parent=existing.winfo_toplevel()):
                 return
-        self.open_marketplace(("item", url))
+        self.open_marketplace(("item", url), self._browser_listing_details())
         self._dismiss_browser_listing()
+
+    def _browser_listing_details(self):
+        if not self._browser_listing_text:
+            return {}
+        try:
+            from app.marketplace_paste import extract
+            return extract(self._browser_listing_text)
+        except (ValueError, OverflowError):
+            return {}
 
     def _dismiss_browser_listing(self):
         self._browser_listing_url = None
+        self._browser_listing_text = ""
         self.nav_browser_notice.pack_forget()
 
     def _save_browser_connector(self, parent):
@@ -2374,7 +2411,7 @@ class CarScoutApp(tk.Tk):
             anchor="w", pady=(2, 8))
         ttk.Label(card, text="2. Enable and copy the code below, then paste it into the extension and select Connect.",
                   style="Sub.TLabel", wraplength=480, justify="left").pack(anchor="w", pady=(0, 4))
-        ttk.Label(card, text="Only an individual listing link is sent to this app. No page text, login or browsing history is read. Nothing is added until you confirm.",
+        ttk.Label(card, text="Only an individual listing link and its visible details (title, price, mileage, location, description) are sent to this app. No login, cookies or browsing history is read. Nothing is added until you confirm.",
                   style="Sub.TLabel", wraplength=480, justify="left").pack(anchor="w", pady=(0, 8))
         ttk.Label(card, textvariable=self._browser_status, style="Sub.TLabel",
                   wraplength=480, justify="left").pack(anchor="w", pady=(0, 8))
@@ -2411,8 +2448,8 @@ class CarScoutApp(tk.Tk):
         ttk.Button(buttons, text="Close", command=window.destroy).pack(side="right")
         window.bind("<Escape>", lambda _event: window.destroy())
 
-    def open_marketplace(self, routed=None):
-        from app.marketplace_import import mount, configure_route
+    def open_marketplace(self, routed=None, details=None):
+        from app.marketplace_import import mount, configure_route, fill_details
         if self.active_page!="find":
             self.show_find()
         existing = getattr(self, "_marketplace_panel", None)
@@ -2438,6 +2475,8 @@ class CarScoutApp(tk.Tk):
             self._marketplace_panel = panel
         if routed is not None:
             configure_route(panel,*routed)
+            if details is not None:
+                fill_details(panel,details)
 
     def import_url(self):
         from app.marketplace_links import route

@@ -999,7 +999,7 @@ def test_first_run_find_flow_windows(catalog, monkeypatch):
         assert not app._marketplace_panel._marketplace_review_tree.winfo_manager()
         app._marketplace_panel.winfo_toplevel().destroy()
 
-        # A detected link offers review without opening or importing anything.
+        # A detected link without readable details offers review without opening or importing anything.
         from app import browser_bridge
         class FakeBridge:
             def __init__(self, key, callback):
@@ -1018,12 +1018,29 @@ def test_first_run_find_flow_windows(catalog, monkeypatch):
         assert not app.nav_browser_notice.winfo_manager()
         assert not app._marketplace_panel.winfo_exists()
         assert app.imported == before
-        app._browser_bridge.callback(url)
+        # A detected listing with details opens the filled form; nothing imports until Add listing.
+        text = ("2020 Toyota Camry\nUS$ 18,000\n4 weeks ago · Las Vegas, NV\n"
+                "Driven 50,000 miles\nSeller's description\nActual price $18k. Clean title.")
+        app._browser_bridge.callback(url, text)
         app.after_cancel(app._poll_after_id)
         app._poll_ui_events()
-        app.nav_browser_listing.invoke()
-        assert app._marketplace_panel._marketplace_fields["url"].get() == url
+        fields = app._marketplace_panel._marketplace_fields
+        assert fields["url"].get() == url
+        assert fields["title"].get() == "2020 Toyota Camry"
+        assert fields["price"].get() == "18000"
+        assert fields["miles"].get() == "50000"
+        assert (fields["city"].get(), fields["state"].get()) == ("Las Vegas", "NV")
+        assert app._marketplace_panel._marketplace_description.get("1.0", "end-1c") == "Actual price $18k. Clean title."
         assert app.imported == before
         assert not app.nav_browser_notice.winfo_manager()
+        # An unsaved draft is not replaced automatically: the notice stays for explicit review.
+        other = "https://www.facebook.com/marketplace/item/789/"
+        app._browser_bridge.callback(other, text.replace("Camry", "Accord"))
+        app.after_cancel(app._poll_after_id)
+        app._poll_ui_events()
+        assert fields["url"].get() == url
+        assert app.nav_browser_notice.winfo_manager() == "pack"
+        app.nav_browser_dismiss.invoke()
+        app._marketplace_panel.winfo_toplevel().destroy()
     finally:
         app._on_close()

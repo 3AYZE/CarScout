@@ -3,17 +3,19 @@ from __future__ import annotations
 
 from hmac import compare_digest
 from http.server import BaseHTTPRequestHandler, HTTPServer
+import errno
 import json
 import re
 import socket
 from threading import Thread
-from time import monotonic
+from time import monotonic, sleep
 
 from .marketplace_links import route
 
 HOST = "127.0.0.1"
 PORT = 43691
-MAX_BODY = 512
+MAX_BODY = 200_000
+MAX_TEXT = 60_000
 EXTENSION_ORIGIN = re.compile(r"chrome-extension://[a-p]{32}")
 PAIRING_KEY = re.compile(r"[A-Za-z0-9_-]{32}")
 
@@ -35,7 +37,9 @@ def validate_post(path: str, origin: str, supplied_key: str, key: str, payload: 
         return 400, None
     if path == "/pair":
         return (204, None) if data == {} else (400, None)
-    if not isinstance(data, dict) or set(data) != {"url"} or not isinstance(data["url"], str):
+    if not isinstance(data, dict) or set(data) not in ({"url"}, {"url", "text"}):
+        return 400, None
+    if not isinstance(data["url"], str) or not isinstance(data.get("text", ""), str) or len(data.get("text", "")) > MAX_TEXT:
         return 400, None
     listing = route(data["url"])
     if not listing or listing[0] != "item":
@@ -110,7 +114,7 @@ class BrowserBridge:
                 if self.headers.get_content_type() != "application/json" or self.headers.get("Transfer-Encoding"):
                     return self._response(415, origin)
                 raw_size = self.headers.get("Content-Length", "")
-                if not raw_size.isascii() or not raw_size.isdecimal() or len(raw_size) > 3:
+                if not raw_size.isascii() or not raw_size.isdecimal() or len(raw_size) > 6:
                     return self._response(413, origin)
                 size = int(raw_size)
                 if not 0 < size <= MAX_BODY:
@@ -131,10 +135,21 @@ class BrowserBridge:
                         return self._response(503, origin)
                     bridge._recent = url, now
                     bridge._last_accepted = now
-                    callback(url)
+                    callback(url, json.loads(payload).get("text", ""))
                 self._response(code, origin)
 
-        self._server = LocalOnlyHTTPServer((HOST, port), Handler)
+        # close() releases the listener on a helper thread. Retry briefly so an
+        # immediate re-enable (or a fast app restart) does not fail on a port the
+        # previous listener has just released.
+        self._server = None
+        for attempt in range(6):
+            try:
+                self._server = LocalOnlyHTTPServer((HOST, port), Handler)
+                break
+            except OSError as exc:
+                if exc.errno not in (errno.EADDRINUSE, 48, 98, 10048) or attempt == 5:
+                    raise
+                sleep(0.1)
         self.port = self._server.server_port
         self._thread = Thread(target=self._server.serve_forever, args=(.1,),
                               name="CarScoutBrowserBridge", daemon=True)

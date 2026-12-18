@@ -10,6 +10,13 @@ export function listingUrl(raw) {
   const item = /^\/marketplace\/item\/([0-9]{1,30})\/?$/.exec(url.pathname);
   return item ? `https://www.facebook.com/marketplace/item/${item[1]}/` : null;
 }
+export async function readListing(tabId) {
+  try {
+    const [frame] = await chrome.scripting.executeScript({target: {tabId}, files: ["content.js"]});
+    const text = frame?.result?.text;
+    return typeof text === "string" ? text.slice(0, 60000) : "";
+  } catch { return ""; }
+}
 export async function deliver(path, key, data = {}) {
   if (!/^[-_A-Za-z0-9]{32}$/.test(key) || !["/pair", "/marketplace"].includes(path)) return false;
   try {

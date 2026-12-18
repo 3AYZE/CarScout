@@ -143,13 +143,26 @@ def configure_route(panel,kind,url):
             panel._marketplace_description.delete("1.0","end")
             fields["url"].insert(0,url)
         panel._marketplace_browse_url=BROWSE_URL
-        result.set("Item URL ready. Copy the title, price, mileage, location and description from Facebook, then validate.")
+        result.set("Item URL ready. The browser connector fills the details automatically, or use Paste listing after copying the text.")
         fields["title"].focus_set()
     else:
         panel._marketplace_browse_url=url
         result.set("This is a browsing page, not one vehicle. Click Open Marketplace, choose a vehicle, then copy its item URL and details here. Automatic Facebook access is not supported.")
         fields["url"].focus_set()
 
+
+def fill_details(panel, parsed):
+    """Fill the import form from details read by the browser connector."""
+    fields=panel._marketplace_fields
+    for key,entry in fields.items():
+        if key=="url": continue
+        entry.delete(0,"end")
+        entry.insert(0,parsed.get(key,""))
+    panel._marketplace_description.delete("1.0","end")
+    panel._marketplace_description.insert("1.0",parsed.get("description",""))
+    panel._marketplace_result.set("Check the imported details, then select Add listing."
+                                 if parsed else
+                                 "Details were not found on the page. Use Paste listing to copy them manually.")
 
 def mount(parent, app, palette, *, on_close=None):
     panel=ttk.Frame(parent,style="Card.TFrame",padding=10)
@@ -166,7 +179,7 @@ def mount(parent, app, palette, *, on_close=None):
         fields[key]=e
     toolbar=ttk.Frame(panel,style="Card.TFrame")
     toolbar.grid(row=0,column=0,columnspan=4,sticky="ew",pady=(0,9))
-    ttk.Label(toolbar,text="Copy one listing from Facebook, then paste it here. CarScout does not scan Facebook.",
+    ttk.Label(toolbar,text="Open one listing in your browser with the connector on, and the details fill automatically. You can also copy and paste the text here.",
               background=palette["SURFACE"],foreground=palette["TEXT"],wraplength=550,
               justify="left").pack(anchor="w",pady=(0,8))
     ttk.Button(toolbar,text="Open Facebook ↗",command=lambda:webbrowser.open(panel._marketplace_browse_url)).pack(side="left")

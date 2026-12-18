@@ -5,6 +5,10 @@ from .marketplace_validation import US_STATES
 
 MAX_TEXT=60000
 AMOUNT=r'\$?\s*\d[\d,]{0,12}(?:\.\d{1,3})?\s*[kK]?'
+MONEY=r'(?:(?:US|CA|AU|NZ|HK)\$|USD\s*|\$)\s*\d[\d,]{0,12}(?:\.\d{1,3})?\s*[kK]?'
+MARKER=r"^\s*(?:seller.s description|卖家描述|description)\s*(?:[:：]|$)"
+STOP=r"^\s*(?:卖家信息|seller information|more from this seller|发消息给卖家|查看更多|see more)\s*$"
+LOCATION_END=r"^\s*[A-Za-z][A-Za-z .'\-]{0,70},\s*[A-Za-z]{2}\s*[·•|]"
 
 
 def extract(text):
@@ -21,11 +25,15 @@ def extract(text):
         if routed and routed[0]=="item": urls.add(routed[1])
     if len(urls)>1: raise ValueError("Multiple listing URLs found. Copy one vehicle at a time.")
     if urls: result["url"]=next(iter(urls))
-    marker=next((i for i,line in enumerate(lines) if re.match(r"^\s*(?:seller.s description|description)\s*(?::|$)",line,re.I)),None)
+    marker=next((i for i,line in enumerate(lines) if re.match(MARKER,line,re.I)),None)
     header=lines if marker is None else lines[:marker]
     if marker is not None:
-        first=re.sub(r"^\s*(?:seller.s description|description)\s*:?\s*","",lines[marker],flags=re.I)
-        result["description"]="\n".join([first]+lines[marker+1:]).strip()
+        first=re.sub(r"^\s*(?:seller.s description|卖家描述|description)\s*[:：]?\s*","",lines[marker],flags=re.I).lstrip("\ufffc \t")
+        body=[first] if first.strip() else []
+        for line in lines[marker+1:]:
+            if re.match(STOP,line,re.I) or re.match(LOCATION_END,line): break
+            body.append(line)
+        result["description"]="\n".join(body).strip()
     titles=set(); prices=set(); miles=set(); locations=set()
     for raw in header:
         line=raw.strip()
@@ -33,11 +41,14 @@ def extract(text):
         if re.match(r"^(?:19|20)\d{2}\s+",title) and len(title)<=500:
             y,m,n,t=identify(title)
             if y and n in known_models(m): titles.add(title)
-        price=re.fullmatch(r"(?:advertised price|listed price|price)\s*:\s*("+AMOUNT+r"|free)|(\$\s*"+AMOUNT.lstrip(r'\$?')+r"|free)",line,re.I)
-        if price: prices.add(parse_input(next(g for g in price.groups() if g is not None)))
-        mileage=re.fullmatch(r"(?:mileage|odometer|vehicle miles|driven)\s*:?\s*("+AMOUNT+r")\s*(?:miles|mi)?",line,re.I)
+        price=re.fullmatch(r"(?:advertised price|listed price|price)\s*[:：]\s*("+AMOUNT+r"|free)|("+MONEY+r"|free)",line,re.I)
+        if price:
+            raw_price=next(g for g in price.groups() if g is not None)
+            raw_price=re.sub(r"^(?:(?:US|CA|AU|NZ|HK)\$|USD\s*|\$)\s*","",raw_price,flags=re.I)
+            prices.add(parse_input(raw_price))
+        mileage=re.fullmatch(r"(?:mileage|odometer|vehicle miles|driven|行驶里程)\s*[:：]?\s*("+AMOUNT+r")\s*(?:miles|mi|英里)?",line,re.I)
         if mileage: miles.add(parse_input(mileage.group(1)))
-        loc=re.fullmatch(r"(?:location\s*:\s*|listed in\s+)?([A-Za-z][A-Za-z .'\-]{0,70}),\s*([A-Za-z]{2})",line,re.I)
+        loc=re.search(r"(?:^|[·•|]\s*)(?:listed\b[^,\n]{0,48}?\bin\s+|location\s*[:：]\s*)?([A-Za-z][A-Za-z .'\-]{0,70}),\s*([A-Za-z]{2})\s*(?:$|[·•|])",line,re.I)
         if loc and loc.group(2).upper() in US_STATES: locations.add((loc.group(1).strip(),loc.group(2).upper()))
     if len(titles)>1: raise ValueError("Multiple vehicle titles found. Copy one listing at a time.")
     if titles: result["title"]=next(iter(titles))

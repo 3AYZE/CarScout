@@ -12,7 +12,7 @@ Run the portable EXE from a writable folder. Check for updates in **Settings**.
 
 - Search vehicle listings and compare verified MSRP, mileage and depreciation.
 - Filter by price, condition, history and vehicle specifications.
-- Import Facebook Marketplace listings manually or detect individual listing links with the optional Chrome/Edge connector.
+- Import Facebook Marketplace listings manually or detect an individual listing and fill its details with the optional Chrome/Edge connector.
 - Save cars, sort results and update the pricing catalog.
 - Missing or unverified values are shown as `-`.
 

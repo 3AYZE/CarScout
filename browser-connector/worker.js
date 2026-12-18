@@ -1,4 +1,4 @@
-import {deliver, listingUrl} from "./links.js";
+import {deliver, facebookPermissions, listingUrl, readListing} from "./links.js";
 
 // Retry only a currently active listing; never keep a failed listing URL in storage.
 const retryPrefix = "carscout-marketplace-retry-";
@@ -11,14 +11,16 @@ async function clearRetries() {
 }
 
 async function consider(tab, attempt = 0) {
-  if (!tab?.active || tab.incognito) return;
+  if (!tab?.active || tab.incognito || tab.status !== "complete") return;
   const url = listingUrl(tab.url);
   if (!url || inFlight.has(url) || (last?.url === url && Date.now() - last.when < 3500)) return;
   inFlight.add(url);
   try {
     const {pairingKey} = await chrome.storage.local.get("pairingKey");
     if (!pairingKey) { await clearRetries(); return; }
-    if (await deliver("/marketplace", pairingKey, {url})) {
+    if (!await chrome.permissions.contains({origins: facebookPermissions})) { await clearRetries(); return; }
+    const text = await readListing(tab.id);
+    if (await deliver("/marketplace", pairingKey, text ? {url, text} : {url})) {
       last = {url, when: Date.now()};
       await clearRetries();
     } else if (attempt < maxRetries) {

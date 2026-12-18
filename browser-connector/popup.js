@@ -1,4 +1,4 @@
-import {deliver, facebookPermissions, listingUrl} from "./links.js";
+import {deliver, facebookPermissions, listingUrl, readListing} from "./links.js";
 
 const code = document.querySelector("#code");
 const connect = document.querySelector("#connect");
@@ -73,17 +73,20 @@ connect.addEventListener("click", async () => {
 sendCurrent.addEventListener("click", async () => {
   const generation = ++revision;
   sendCurrent.disabled = true;
+  const [tab] = await chrome.tabs.query({active: true, currentWindow: true});
   const [{pairingKey}, url] = await Promise.all([chrome.storage.local.get("pairingKey"), activeListing()]);
   if (generation !== revision) return;
   if (!pairingKey || !url) {
     status.textContent = "Open an individual Marketplace listing first.";
     return;
   }
-  const sent = await deliver("/marketplace", pairingKey, {url});
+  const text = await readListing(tab.id);
+  if (generation !== revision) return;
+  const sent = await deliver("/marketplace", pairingKey, text ? {url, text} : {url});
   if (generation !== revision) return;
   sendCurrent.disabled = false;
   status.textContent = sent
-    ? "Link sent. Choose Review Facebook listing in CarScout."
+    ? "Listing sent. CarScout opens the import form."
     : "Couldn’t send the link. Check that CarScout is open and auto-detect is on.";
 });
 

@@ -8,7 +8,7 @@ import sys
 import tempfile
 from zipfile import ZIP_DEFLATED, ZipFile
 
-CONNECTOR_FILES = ("manifest.json", "links.js", "worker.js", "popup.html", "popup.js", "README.md")
+CONNECTOR_FILES = ("manifest.json", "links.js", "worker.js", "content.js", "popup.html", "popup.js", "README.md")
 
 
 def connector_zip() -> bytes:

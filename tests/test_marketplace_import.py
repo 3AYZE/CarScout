@@ -191,6 +191,19 @@ def test_paste_listing_text():
     item=inspect_candidate(x["url"],x["title"],x["description"],int(x["price"]),int(x["miles"]),x["city"],x["state"])
     assert item.vehicle and item.vehicle.price==28000 and item.vehicle.title_status=="unknown"
 
+def test_paste_accepts_relative_listing_date_prefix():
+    from app.marketplace_paste import extract
+    text="2020 Toyota Camry\n$18,000\nListed 3 weeks ago in Las Vegas, NV\nDriven 50,000 miles\nSeller's description\nActual price $18k"
+    x=extract(text)
+    assert (x["city"],x["state"],x["price"],x["miles"])==("Las Vegas","NV","18000","50000")
+
+def test_paste_localized_marketplace_page_text():
+    from app.marketplace_paste import extract
+    text="https://www.facebook.com/marketplace/item/123/?ref=x\n2020 Audi A4 2.0T Premium Sedan 4D\nUS$ 1,000\n4周前 · North Las Vegas, NV\n关于此车辆\n行驶里程：124,000英里\n卖家描述\nMECHANIC SPECIAL. Runs and drives.\n 查看更多\nNorth Las Vegas, NV · 我们只提供大概位置\n卖家信息\nSeller Name\n(12)\n发消息给卖家"
+    x=extract(text)
+    assert x=={"url":"https://www.facebook.com/marketplace/item/123/","title":"2020 Audi A4 2.0T Premium Sedan 4D","price":"1000","miles":"124000","city":"North Las Vegas","state":"NV","description":"MECHANIC SPECIAL. Runs and drives."}
+
+
 def test_paste_conflicts_and_missing():
     from app.marketplace_paste import extract
     with pytest.raises(ValueError,match="Multiple listing"):
